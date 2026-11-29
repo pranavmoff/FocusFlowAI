@@ -1,0 +1,194 @@
+erDiagram
+    users ||--o| profiles : "has"
+    users ||--o{ activities : "logs"
+    users ||--o{ goals : "sets"
+    users ||--o{ streaks : "maintains"
+    users ||--o{ achievements : "earns"
+    users ||--o{ ai_insights : "receives"
+    users ||--o| productivity_dna : "possesses"
+    users ||--o{ dna_history : "tracks"
+    users ||--o{ life_stories : "generates"
+    users ||--o{ user_habits : "builds"
+    users ||--o{ habit_completions : "completes"
+    users ||--o{ emotion_entries : "records"
+    users ||--o{ tasks : "owns"
+    users ||--o{ subtasks : "manages"
+
+    user_habits ||--o{ habit_completions : "logs"
+    habit_catalog ||--o{ user_habits : "templates"
+    tasks ||--o{ subtasks : "contains"
+
+    profiles {
+        uuid id PK,FK
+        text full_name
+        text persona
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    activities {
+        uuid id PK
+        uuid user_id FK
+        text name
+        text normalized_name
+        activity_category category
+        int score
+        int duration_minutes
+        date activity_date
+        text raw_text
+        text sub_activity
+        timestamptz created_at
+    }
+
+    goals {
+        uuid id PK
+        uuid user_id FK
+        text title
+        activity_category category
+        int target_minutes
+        text period
+        boolean active
+        text activity_name
+        timestamptz created_at
+    }
+
+    streaks {
+        uuid id PK
+        uuid user_id FK
+        text streak_type
+        int current_count
+        int best_count
+        date last_date
+    }
+
+    achievements {
+        uuid id PK
+        uuid user_id FK
+        text code
+        text title
+        text description
+        timestamptz earned_at
+    }
+
+    ai_insights {
+        uuid id PK
+        uuid user_id FK
+        text period
+        jsonb content
+        timestamptz created_at
+    }
+
+    productivity_dna {
+        uuid user_id PK,FK
+        text primary_profile
+        text description
+        jsonb strengths
+        jsonb growth_areas
+        jsonb breakdown
+        timestamptz updated_at
+    }
+
+    dna_history {
+        uuid id PK
+        uuid user_id FK
+        text month_key
+        text profile
+        timestamptz created_at
+    }
+
+    life_stories {
+        uuid id PK
+        uuid user_id FK
+        text period_type
+        text period_key
+        text narrative
+        jsonb stats
+        timestamptz created_at
+    }
+
+    habit_catalog {
+        uuid id PK
+        text category
+        text name
+        text description
+        text icon
+        text frequency
+        int sort_order
+        timestamptz created_at
+    }
+
+    user_habits {
+        uuid id PK
+        uuid user_id FK
+        uuid catalog_id FK
+        text name
+        text category
+        text icon
+        text description
+        text frequency
+        date start_date
+        date end_date
+        boolean archived
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    habit_completions {
+        uuid id PK
+        uuid user_id FK
+        uuid user_habit_id FK
+        date completion_date
+        timestamptz created_at
+    }
+
+    emotion_entries {
+        uuid id PK
+        uuid user_id FK
+        text emotion
+        bytea note_encrypted
+        timestamptz created_at
+    }
+
+    tasks {
+        uuid id PK
+        uuid user_id FK
+        text title
+        text description
+        text priority
+        date due_date
+        boolean completed
+        timestamptz completed_at
+        int estimated_minutes
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    subtasks {
+        uuid id PK
+        uuid task_id FK
+        uuid user_id FK
+        text title
+        boolean completed
+        int position
+        timestamptz created_at
+    }
+
+    activity_dataset {
+        uuid id PK
+        text activity_name UK
+        activity_category category
+        int score
+        numeric confidence
+        text[] keywords
+        timestamptz created_at
+    }
+
+    activity_knowledge_base {
+        uuid id PK
+        text activity_name UK
+        activity_category category
+        int score
+        numeric confidence
+        text source
+        timestamptz created_at
+    }

@@ -1,0 +1,41 @@
+graph TD
+    subgraph Repo ["GitHub Source Repository"]
+        Code["FocusFlowAI / main"]
+        Postinstall["postinstall: scripts/fix-nf3-nft.mjs"]
+    end
+
+    subgraph CI_CD ["Build & Bundling (Vite + Nitro)"]
+        ViteBuild["vite build"]
+        NitroPreset["Nitro Preset Selection (VERCEL ? vercel : cloudflare-module)"]
+        NFT_Patch["nf3 Vendored @vercel/nft Removal"]
+        VercelOutput[".vercel/output/ Build Output API v3"]
+    end
+
+    subgraph Hosting ["Vercel Edge & Serverless Infrastructure"]
+        EdgeCDN["Vercel Edge Network (Static Client Assets: /dist/public)"]
+        NodeLambda["Serverless Function (nodejs24.x runtime: __server.func)"]
+        VercelEnv["Production Env Vars: SUPABASE_URL, GEMINI_API_KEY, etc."]
+    end
+
+    subgraph CloudServices ["External Cloud Services"]
+        SupabaseProject["Supabase Cloud (PostgreSQL 16 + GoTrue Auth)"]
+        GoogleAIStudio["Google AI Studio (Gemini 2.5 Flash API)"]
+        SMTPGateway["Custom Transactional SMTP (Resend / SendGrid / etc.)"]
+    end
+
+    Code -->|git push| CI_CD
+    CI_CD --> Postinstall
+    Postinstall --> NFT_Patch
+    NFT_Patch --> NitroPreset
+    NitroPreset --> ViteBuild
+    ViteBuild --> VercelOutput
+
+    VercelOutput --> Hosting
+    EdgeCDN -->|Serves HTML/JS/CSS/Assets| UserBrowser["End-User Browser"]
+    NodeLambda -->|SSR & Server Functions RPC| UserBrowser
+    VercelEnv -.-> NodeLambda
+
+    NodeLambda -->|Data queries & RLS (HTTPS / REST)| SupabaseProject
+    NodeLambda -->|AI prompt generation (HTTPS / REST)| GoogleAIStudio
+    SupabaseProject -->|Auth verification emails| SMTPGateway
+    SMTPGateway -->|Transactional emails| EndUserInbox["User Inbox"]

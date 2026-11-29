@@ -1,0 +1,39 @@
+sequenceDiagram
+    autonumber
+    actor User
+    participant HabitsUI as Habits View (/habits)
+    participant GoalsUI as Goals View (/goals)
+    participant HabitFn as habits.functions.ts
+    participant GoalFn as goals.functions.ts
+    participant DB as Supabase PostgreSQL
+    participant ScoreCalc as compute_focusflow_score()
+
+    Note over User, HabitsUI: Habit Workflow
+    User->>HabitsUI: Selects from Habit Catalog or creates custom habit
+    HabitsUI->>HabitFn: addHabit({ name, category, icon, frequency, ... })
+    HabitFn->>DB: INSERT INTO user_habits (...)
+    DB-->>HabitsUI: Habit active in daily tracker
+
+    User->>HabitsUI: Toggles daily habit completion checkmark
+    HabitsUI->>HabitFn: toggleHabitCompletion({ user_habit_id, date })
+    alt Completion Added
+        HabitFn->>DB: INSERT INTO habit_completions (user_habit_id, completion_date)
+    else Completion Removed
+        HabitFn->>DB: DELETE FROM habit_completions WHERE user_habit_id=$1 AND date=$2
+    end
+    HabitFn->>DB: Calculate current streak (consecutive days)
+    DB-->>HabitsUI: Updated streaks & completion visual state
+
+    Note over User, GoalsUI: Goal Workflow & Tracking
+    User->>GoalsUI: Defines Target (e.g. 10 hrs Learning / Weekly)
+    GoalsUI->>GoalFn: createGoal({ title, category, target_minutes, period })
+    GoalFn->>DB: INSERT INTO goals (...)
+    DB-->>GoalsUI: Goal registered
+
+    Note over DB, ScoreCalc: Automatic Goal Progress & Score Integration
+    User->>DB: Logs activity via /log (e.g., 60m 'Study')
+    GoalsUI->>GoalFn: listGoals()
+    GoalFn->>DB: Aggregates activities matching category/name within goal period
+    GoalFn-->>GoalsUI: Returns progress percentage (logged / target_minutes)
+    DB->>ScoreCalc: Evaluates habit completions & activity consistency in 7-day window
+    ScoreCalc-->>DB: Returns FocusFlow Score + Habit Bonus (up to +10 pts)

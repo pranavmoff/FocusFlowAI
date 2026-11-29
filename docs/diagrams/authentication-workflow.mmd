@@ -1,0 +1,49 @@
+sequenceDiagram
+    autonumber
+    actor User
+    participant Browser as Browser Client (/auth)
+    participant SupaAuth as Supabase Auth (GoTrue)
+    participant Email as SMTP / Mail Server
+    participant Router as TanStack Router
+    participant ServerFn as Server Function (requireSupabaseAuth)
+
+    Note over User, Browser: Sign Up Flow
+    User->>Browser: Enters email & password (8+ chars, upper, lower, num, sym)
+    Browser->>Browser: Validate strength with validatePasswordStrength()
+    Browser->>SupaAuth: supabase.auth.signUp(email.trim().toLowerCase(), password)
+    SupaAuth-->>Email: Sends Verification Email with TokenHash
+    Email-->>User: Delivers verification link (confirm-email?token_hash=...&type=signup)
+    User->>Browser: Clicks link, opens /auth/confirm-email
+    User->>Browser: Clicks explicit "Confirm Account" button (prevents scanner burnout)
+    Browser->>SupaAuth: supabase.auth.verifyOtp({ token_hash, type: 'signup' })
+    SupaAuth-->>Browser: Session established, account active
+    Browser->>Router: Redirects to /auth (toast: "Email verified")
+
+    Note over User, Browser: Sign In Flow
+    User->>Browser: Submits email & password
+    Browser->>SupaAuth: supabase.auth.signInWithPassword(email, password)
+    SupaAuth-->>Browser: Returns Access Token (JWT) & Refresh Token
+    Browser->>Router: Redirects to /dashboard
+
+    Note over User, ServerFn: Protected Server Function Call
+    Browser->>ServerFn: Calls createServerFn with Authorization: Bearer <JWT>
+    ServerFn->>SupaAuth: supabase.auth.getClaims(token)
+    alt Valid Token
+        ServerFn-->>Browser: Executes business logic & returns typed JSON
+    else Invalid or Missing Token
+        ServerFn-->>Browser: Throws 401 Unauthorized
+        Browser->>Router: Redirects to /auth
+    end
+
+    Note over User, Browser: Password Recovery Flow
+    User->>Browser: Requests reset at /auth/recovery
+    Browser->>SupaAuth: resetPasswordForEmail(email, { redirectTo: /auth/recovery })
+    SupaAuth-->>Email: Sends Reset Email with TokenHash
+    User->>Browser: Opens email link /auth/recovery?token_hash=...&type=recovery
+    User->>Browser: Clicks "Continue to Reset Password"
+    Browser->>SupaAuth: verifyOtp({ token_hash, type: 'recovery' })
+    Browser->>Router: Navigates to /auth/reset-password
+    User->>Browser: Enters new validated password
+    Browser->>SupaAuth: updateUser({ password })
+    SupaAuth-->>Browser: Password updated
+    Browser->>Router: Redirects to /auth (toast: "Password updated")

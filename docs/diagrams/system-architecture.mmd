@@ -1,0 +1,48 @@
+graph TD
+    subgraph Client ["Client Tier (Browser)"]
+        UI["React 19 + Tailwind CSS 4 UI"]
+        TRouter["TanStack Router (Type-Safe Client Router)"]
+        TQuery["TanStack Query (Cache & State)"]
+        AuthAttacher["Client Auth Attacher (Bearer Token Injection)"]
+    end
+
+    subgraph Server ["Server Tier (Nitro Engine / TanStack Start)"]
+        ServerFns["Server Functions (createServerFn)"]
+        AuthMiddleware["requireSupabaseAuth Middleware"]
+        ScoringEngine["Scoring & Persona Engine (scoring.ts)"]
+        AIProvider["AI Provider Gateway (ai-provider.server.ts)"]
+        CryptoPass["Encryption Key Derivation (SHA-256)"]
+    end
+
+    subgraph Backend ["Backend-as-a-Service (Supabase)"]
+        SupaAuth["Supabase Auth (GoTrue JWT)"]
+        PostgREST["PostgREST API Engine"]
+        PG["PostgreSQL 16 Database"]
+        PG_RLS["Row Level Security (auth.uid() = user_id)"]
+        PG_Crypto["pgcrypto Extension (pgp_sym_encrypt)"]
+        PG_Procs["Stored Procedures (compute_focusflow_score, streak)"]
+    end
+
+    subgraph AI ["External AI Provider"]
+        GeminiAPI["Google Gemini 2.5 Flash API"]
+    end
+
+    UI --> TRouter
+    TRouter --> TQuery
+    TQuery --> AuthAttacher
+    AuthAttacher -->|HTTP / JSON RPC with Bearer JWT| ServerFns
+
+    ServerFns --> AuthMiddleware
+    AuthMiddleware -->|Validate JWT Claims| SupaAuth
+
+    ServerFns --> ScoringEngine
+    ServerFns --> CryptoPass
+    CryptoPass -->|pgp_sym_encrypt RPC| PG_Crypto
+
+    ServerFns --> AIProvider
+    AIProvider -->|Google Generative AI SDK (aiTimeoutSignal: 25s)| GeminiAPI
+
+    ServerFns -->|Authenticated Supabase Client| PostgREST
+    PostgREST --> PG_RLS
+    PG_RLS --> PG
+    PG --> PG_Procs

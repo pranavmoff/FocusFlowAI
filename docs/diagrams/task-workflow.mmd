@@ -1,0 +1,28 @@
+sequenceDiagram
+    autonumber
+    actor User
+    participant TasksUI as Tasks Page (/tasks)
+    participant TaskFn as tasks.functions.ts
+    participant DB as Supabase PostgreSQL
+
+    User->>TasksUI: Enters Title, Priority (Low/Med/High), Due Date, Est. Time, Subtasks
+    TasksUI->>TasksUI: Validate: Title non-empty, Est. Time <= 1440 min
+    TasksUI->>TaskFn: createTask({ title, description, priority, due_date, estimated_minutes, subtasks })
+    TaskFn->>DB: INSERT INTO tasks (title, priority, due_date, estimated_minutes, user_id)
+    loop For Each Subtask
+        TaskFn->>DB: INSERT INTO subtasks (task_id, user_id, title, position)
+    end
+    DB-->>TaskFn: Created Task & Subtasks ID
+    TaskFn-->>TasksUI: Success response
+    TasksUI->>TasksUI: Invalidate "tasks" query cache & trigger toast
+
+    Note over User, TasksUI: Completing Subtasks & Tasks
+    User->>TasksUI: Checks subtask checkbox
+    TasksUI->>TaskFn: toggleSubtask({ id, completed })
+    TaskFn->>DB: UPDATE subtasks SET completed = $1 WHERE id = $2
+    DB-->>TasksUI: Updated state
+
+    User->>TasksUI: Checks main task checkbox
+    TasksUI->>TaskFn: toggleTask({ id, completed: true })
+    TaskFn->>DB: UPDATE tasks SET completed = true, completed_at = now() WHERE id = $1
+    DB-->>TasksUI: Updated task status (moved to Done section)

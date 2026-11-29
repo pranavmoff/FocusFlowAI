@@ -1,0 +1,37 @@
+sequenceDiagram
+    autonumber
+    actor User
+    participant CoachUI as Coach Chat Interface (/coach)
+    participant CoachFn as coach.functions.ts (Server Function)
+    participant DB as Supabase PostgreSQL
+    participant Scoring as scoring.ts (computeMetrics & derivePersona)
+    participant Gateway as ai-provider.server.ts
+    participant Gemini as Google Gemini 2.5 Flash
+
+    User->>CoachUI: Sends message: "Why was my FocusFlow score low this week?"
+    CoachUI->>CoachFn: coachChat({ messages: conversationHistory })
+    
+    rect rgb(20, 25, 45)
+        Note over CoachFn, DB: Data Grounding Phase (Zero Hallucination)
+        CoachFn->>DB: Query activities for past 30 days (name, category, score, duration)
+        DB-->>CoachFn: Return raw activity records
+        CoachFn->>Scoring: computeMetrics(weekActivities, 7)
+        Scoring-->>CoachFn: FocusFlow score, productivity, consistency, focus, wellness, distractions
+        CoachFn->>Scoring: derivePersona(metrics)
+        Scoring-->>CoachFn: User persona (e.g., "Distracted Achiever", reason)
+    end
+
+    rect rgb(30, 40, 60)
+        Note over CoachFn, Gemini: Structured Prompt & Execution Phase
+        CoachFn->>CoachFn: Inject real metric values, top distractions, hours into system prompt
+        CoachFn->>Gateway: getAiModel() & aiTimeoutSignal(25_000)
+        CoachFn->>Gemini: generateText({ model: 'gemini-2.5-flash', systemPrompt, messages, abortSignal })
+        alt Gemini Responds within 25s
+            Gemini-->>CoachFn: Grounded, specific response under 180 words
+            CoachFn-->>CoachUI: { reply: text }
+            CoachUI-->>User: Displays advice pointing directly to real logged activities
+        else Timeout Exceeded or API Failure
+            CoachFn->>CoachFn: Log error on server, swallow provider stack trace
+            CoachFn-->>CoachUI: "The coach is temporarily unavailable. Please try again in a moment."
+        end
+    end
