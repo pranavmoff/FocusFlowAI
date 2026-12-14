@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Brain } from "lucide-react";
 
 export const Route = createFileRoute("/auth/reset-password")({
-  head: () => ({ meta: [{ title: "Reset password , FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Set New Password | FocusFlow AI" }] }),
   component: ResetPasswordPage,
 });
 
@@ -41,7 +41,7 @@ function ResetPasswordPage() {
   }
 
   return (
-    <div className="grid min-h-screen place-items-center px-4">
+    <main className="grid min-h-screen place-items-center px-4">
       <div className="w-full max-w-md">
         <div className="mb-8 flex items-center justify-center gap-2">
           <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-primary shadow-glow">
@@ -90,7 +90,7 @@ function ResetPasswordPage() {
           </form>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 

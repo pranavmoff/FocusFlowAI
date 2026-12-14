@@ -1,17 +1,27 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
-import { FlaskConical, TrendingUp, ArrowRight, Sparkles } from "lucide-react";
-import { simulateScenario } from "@/lib/growth.functions";
+import { Progress } from "@/components/ui/progress";
+import { FlaskConical, TrendingUp, ArrowRight, Sparkles, Lock } from "lucide-react";
+import {
+  getSimulatorStatus,
+  simulateScenario,
+  SIMULATOR_MIN_ACTIVE_DAYS,
+} from "@/lib/growth.functions";
+import { formatCount, pluralize } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/simulator")({
-  head: () => ({ meta: [{ title: "AI Productivity Simulator, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "AI Simulator | FocusFlow AI" }] }),
   component: SimulatorPage,
 });
+
+const SLIDER_MIN = -120;
+const SLIDER_MAX = 120;
+const SLIDER_STEP = 5;
 
 function SimulatorPage() {
   const [learning, setLearning] = useState(0);
@@ -19,10 +29,17 @@ function SimulatorPage() {
   const [entertainment, setEntertainment] = useState(0);
   const [wellness, setWellness] = useState(0);
 
-  const fn = useServerFn(simulateScenario);
+  const statusFn = useServerFn(getSimulatorStatus);
+  const simFn = useServerFn(simulateScenario);
+
+  const statusQ = useQuery({
+    queryKey: ["simulator-status"],
+    queryFn: () => statusFn({}),
+  });
+
   const sim = useMutation({
     mutationFn: () =>
-      fn({
+      simFn({
         data: {
           learningDeltaMinPerDay: learning,
           fitnessDeltaMinPerDay: fitness,
@@ -31,6 +48,15 @@ function SimulatorPage() {
         },
       }),
   });
+
+  const requiredDays = statusQ.data?.requiredDays ?? SIMULATOR_MIN_ACTIVE_DAYS;
+  const daysActive = statusQ.data?.daysActive ?? 0;
+  const isUnlocked = statusQ.data?.sufficient === true;
+  const isLocked = statusQ.data ? !statusQ.data.sufficient : true;
+  const progressPct = Math.min(100, Math.round((daysActive / requiredDays) * 100));
+
+  const insufficientFromSim =
+    sim.data && "insufficient" in sim.data && sim.data.insufficient ? sim.data : null;
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 pb-24">
@@ -42,70 +68,126 @@ function SimulatorPage() {
         </p>
       </header>
 
-      <Card className="glass">
+      {!statusQ.isPending && isLocked && (
+        <Card className="glass border-primary/20">
+          <CardContent className="space-y-4 p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-surface-strong text-primary">
+                  <Lock className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="font-display text-lg font-semibold">
+                    AI prediction locked until {formatCount(requiredDays, "day")} collected
+                  </h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    We require at least {formatCount(requiredDays, "active day")} of logged
+                    activities over the last 30 days so predictions reflect your real baseline
+                    patterns rather than short-term noise.
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/log"
+                className="shrink-0 rounded-full bg-gradient-primary px-4 py-2 text-xs font-medium text-primary-foreground shadow-glow"
+              >
+                Log activity
+              </Link>
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="uppercase tracking-widest text-muted-foreground">
+                  Collection progress
+                </span>
+                <span className="font-medium tabular-nums">
+                  {daysActive} / {requiredDays} {pluralize(requiredDays, "Day")} Collected
+                </span>
+              </div>
+              <Progress value={progressPct} />
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card className={`glass ${!statusQ.isPending && isLocked ? "opacity-75" : ""}`}>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <FlaskConical className="h-4 w-4 text-primary" /> Adjust your day
+          <CardTitle className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <FlaskConical className="h-4 w-4 text-primary" aria-hidden="true" /> Adjust your daily
+              routine
+            </span>
+            <span className="text-xs font-normal text-muted-foreground">
+              Range: {SLIDER_MIN} to +{SLIDER_MAX} min/day
+            </span>
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-6">
           <SliderRow
             label="Learning"
-            unit="min/day"
+            description="Study, reading, skill practice"
             value={learning}
             setValue={setLearning}
-            min={-120}
-            max={120}
+            disabled={!isUnlocked || sim.isPending}
           />
           <SliderRow
             label="Fitness"
-            unit="min/day"
+            description="Workouts, running, sports"
             value={fitness}
             setValue={setFitness}
-            min={-90}
-            max={90}
+            disabled={!isUnlocked || sim.isPending}
           />
           <SliderRow
             label="Wellness"
-            unit="min/day"
+            description="Meditation, recovery, mindfulness"
             value={wellness}
             setValue={setWellness}
-            min={-60}
-            max={120}
+            disabled={!isUnlocked || sim.isPending}
           />
           <SliderRow
             label="Entertainment"
-            unit="min/day (negative = reduce)"
+            description="Negative values reduce distraction time"
             value={entertainment}
             setValue={setEntertainment}
-            min={-180}
-            max={180}
+            disabled={!isUnlocked || sim.isPending}
           />
-          <Button
-            onClick={() => sim.mutate()}
-            disabled={sim.isPending}
-            className="bg-gradient-primary text-primary-foreground"
-          >
-            <Sparkles className="mr-2 h-4 w-4" />{" "}
-            {sim.isPending ? "Predicting…" : "Run AI prediction"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              onClick={() => sim.mutate()}
+              disabled={!isUnlocked || sim.isPending || statusQ.isPending}
+              className="bg-gradient-primary text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isLocked && !statusQ.isPending ? (
+                <Lock className="mr-2 h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Sparkles className="mr-2 h-4 w-4" aria-hidden="true" />
+              )}
+              {statusQ.isPending
+                ? "Checking activity history…"
+                : sim.isPending
+                  ? "Predicting…"
+                  : isLocked
+                    ? `Collect ${formatCount(Math.max(0, requiredDays - daysActive), "more day")} to unlock`
+                    : "Run AI prediction"}
+            </Button>
+          </div>
         </CardContent>
       </Card>
 
-      {sim.data && "insufficient" in sim.data && sim.data.insufficient && (
+      {insufficientFromSim && (
         <Card className="glass">
           <CardContent className="p-8 text-center">
             <FlaskConical className="mx-auto h-10 w-10 text-primary" />
             <p className="mt-2 font-display text-lg">Simulator not available yet</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              We need at least {sim.data.requiredDays} active days of data before running a
-              prediction.
+              We need at least {formatCount(insufficientFromSim.requiredDays, "active day")} of data
+              before running a prediction.
             </p>
             <p className="mt-4 text-xs uppercase tracking-widest text-muted-foreground">
               Current progress
             </p>
             <p className="font-display text-3xl text-gradient">
-              {sim.data.daysActive} / {sim.data.requiredDays} Days Collected
+              {insufficientFromSim.daysActive} / {insufficientFromSim.requiredDays}{" "}
+              {pluralize(insufficientFromSim.requiredDays, "Day")} Collected
             </p>
           </CardContent>
         </Card>
@@ -163,41 +245,48 @@ function SimulatorPage() {
 
 function SliderRow({
   label,
-  unit,
+  description,
   value,
   setValue,
-  min,
-  max,
+  disabled,
 }: {
   label: string;
-  unit: string;
+  description: string;
   value: number;
   setValue: (v: number) => void;
-  min: number;
-  max: number;
+  disabled?: boolean;
 }) {
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <p className="font-medium">{label}</p>
-        <p className="text-sm text-muted-foreground">
+    <div className="space-y-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <div>
+          <p className="font-medium">{label}</p>
+          <p className="text-xs text-muted-foreground">{description}</p>
+        </div>
+        <p className="shrink-0 text-sm text-muted-foreground">
           <span
-            className={`font-mono ${value > 0 ? "text-success" : value < 0 ? "text-warning" : ""}`}
+            className={`font-mono font-medium tabular-nums ${value > 0 ? "text-success" : value < 0 ? "text-warning" : "text-foreground"}`}
           >
             {value > 0 ? "+" : ""}
             {value}
           </span>{" "}
-          {unit}
+          min/day
         </p>
       </div>
       <Slider
         value={[value]}
         onValueChange={([v]) => setValue(v)}
-        min={min}
-        max={max}
-        step={5}
-        className="mt-2"
+        min={SLIDER_MIN}
+        max={SLIDER_MAX}
+        step={SLIDER_STEP}
+        disabled={disabled}
+        aria-label={`${label} adjustment in minutes per day`}
       />
+      <div className="flex justify-between text-[10px] tabular-nums text-muted-foreground">
+        <span>{SLIDER_MIN}m</span>
+        <span>0m</span>
+        <span>+{SLIDER_MAX}m</span>
+      </div>
     </div>
   );
 }

@@ -32,9 +32,10 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { downloadElementAsPdf, reportFilename } from "@/lib/downloads";
+import { formatCount, formatDuration } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/insights")({
-  head: () => ({ meta: [{ title: "Reports, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Reports | FocusFlow AI" }] }),
   component: ReportsPage,
 });
 
@@ -152,6 +153,10 @@ function ReportView({ data, period }: { data: any; period: Period }) {
     { name: "Unproductive", value: totals.unproductiveHours, color: "oklch(0.66 0.22 25)" },
     { name: "Neutral", value: totals.neutralHours, color: "oklch(0.55 0.025 265)" },
   ].filter((d) => d.value > 0);
+  const nonZeroSeriesDays = series.filter(
+    (s: any) => s.productive > 0 || s.unproductive > 0,
+  ).length;
+  const hasSeriesData = totals.entries > 0 && nonZeroSeriesDays > 0;
 
   return (
     <>
@@ -184,7 +189,7 @@ function ReportView({ data, period }: { data: any; period: Period }) {
           icon={Clock}
           label="Total tracked"
           value={`${totals.totalHours}h`}
-          sub={`${totals.entries} entries`}
+          sub={formatCount(totals.entries, "entry", "entries")}
         />
         <Stat
           icon={TrendingUp}
@@ -200,7 +205,7 @@ function ReportView({ data, period }: { data: any; period: Period }) {
         />
       </div>
 
-      <div className="glass rounded-3xl p-5">
+      <div className="glass min-w-0 overflow-hidden rounded-3xl p-5">
         <h3 className="font-display text-lg">Productive vs unproductive</h3>
         <p className="text-xs text-muted-foreground">
           {period === "weekly"
@@ -209,65 +214,78 @@ function ReportView({ data, period }: { data: any; period: Period }) {
               ? "Hours per day (last 30)"
               : "Hours per month (last 12)"}
         </p>
-        <div className="mt-4 h-72">
-          <ResponsiveContainer>
-            <AreaChart data={series}>
-              <defs>
-                <linearGradient id="gP" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="oklch(0.74 0.17 165)" stopOpacity={0.7} />
-                  <stop offset="100%" stopColor="oklch(0.74 0.17 165)" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="gU" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="oklch(0.66 0.22 25)" stopOpacity={0.6} />
-                  <stop offset="100%" stopColor="oklch(0.66 0.22 25)" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid
-                strokeDasharray="3 3"
-                stroke="color-mix(in oklab, currentColor 10%, transparent)"
-              />
-              <XAxis dataKey="label" stroke="var(--muted-foreground)" fontSize={11} />
-              <YAxis stroke="var(--muted-foreground)" fontSize={11} unit="h" />
-              <Tooltip
-                contentStyle={{
-                  background: "var(--popover)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 12,
-                  color: "var(--foreground)",
-                }}
-                formatter={(v: any) => `${v}h`}
-              />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Area
-                type="monotone"
-                dataKey="productive"
-                name="Productive"
-                stroke="oklch(0.74 0.17 165)"
-                fill="url(#gP)"
-                strokeWidth={2}
-              />
-              <Area
-                type="monotone"
-                dataKey="unproductive"
-                name="Unproductive"
-                stroke="oklch(0.66 0.22 25)"
-                fill="url(#gU)"
-                strokeWidth={2}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
+        <div className="mt-4 h-72 w-full min-w-0">
+          {!hasSeriesData ? (
+            <Empty />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <AreaChart data={series} margin={{ top: 12, right: 16, left: 0, bottom: 4 }}>
+                <defs>
+                  <linearGradient id="gP" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="oklch(0.74 0.17 165)" stopOpacity={0.7} />
+                    <stop offset="100%" stopColor="oklch(0.74 0.17 165)" stopOpacity={0} />
+                  </linearGradient>
+                  <linearGradient id="gU" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="oklch(0.66 0.22 25)" stopOpacity={0.6} />
+                    <stop offset="100%" stopColor="oklch(0.66 0.22 25)" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke="color-mix(in oklab, currentColor 10%, transparent)"
+                />
+                <XAxis
+                  dataKey="label"
+                  stroke="var(--muted-foreground)"
+                  fontSize={11}
+                  minTickGap={16}
+                />
+                <YAxis stroke="var(--muted-foreground)" fontSize={11} unit="h" width={42} />
+                <Tooltip
+                  contentStyle={{
+                    background: "var(--popover)",
+                    border: "1px solid var(--border)",
+                    borderRadius: 12,
+                    color: "var(--foreground)",
+                  }}
+                  formatter={(v: any) => `${v}h`}
+                />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Area
+                  type="monotone"
+                  dataKey="productive"
+                  name="Productive"
+                  stroke="oklch(0.74 0.17 165)"
+                  fill="url(#gP)"
+                  strokeWidth={2}
+                  dot={{ r: nonZeroSeriesDays <= 2 ? 4 : 2.5, strokeWidth: 1.5 }}
+                  activeDot={{ r: 5 }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="unproductive"
+                  name="Unproductive"
+                  stroke="oklch(0.66 0.22 25)"
+                  fill="url(#gU)"
+                  strokeWidth={2}
+                  dot={{ r: nonZeroSeriesDays <= 2 ? 4 : 2.5, strokeWidth: 1.5 }}
+                  activeDot={{ r: 5 }}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          )}
         </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="glass rounded-3xl p-5">
+        <div className="glass min-w-0 overflow-hidden rounded-3xl p-5">
           <h3 className="font-display text-lg">Time split</h3>
           <p className="text-xs text-muted-foreground">Productive vs unproductive vs neutral</p>
-          <div className="mt-4 h-64">
+          <div className="mt-4 h-64 w-full min-w-0">
             {prodSplit.length === 0 ? (
               <Empty />
             ) : (
-              <ResponsiveContainer>
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <PieChart>
                   <Pie
                     data={prodSplit}
@@ -297,14 +315,14 @@ function ReportView({ data, period }: { data: any; period: Period }) {
           </div>
         </div>
 
-        <div className="glass rounded-3xl p-5">
+        <div className="glass min-w-0 overflow-hidden rounded-3xl p-5">
           <h3 className="font-display text-lg">By category</h3>
           <p className="text-xs text-muted-foreground">Where your hours went</p>
-          <div className="mt-4 h-64">
+          <div className="mt-4 h-64 w-full min-w-0">
             {pieData.length === 0 ? (
               <Empty />
             ) : (
-              <ResponsiveContainer>
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <PieChart>
                   <Pie
                     data={pieData}
@@ -335,27 +353,38 @@ function ReportView({ data, period }: { data: any; period: Period }) {
         </div>
       </div>
 
-      <div className="glass rounded-3xl p-5">
+      <div className="glass min-w-0 overflow-hidden rounded-3xl p-5">
         <h3 className="font-display text-lg">Top activities</h3>
         <p className="text-xs text-muted-foreground">Where your time went, ranked</p>
-        <div className="mt-4 h-72">
+        <div className="mt-4 h-72 w-full min-w-0">
           {topActivities.length === 0 ? (
             <Empty />
           ) : (
-            <ResponsiveContainer>
-              <BarChart data={topActivities} layout="vertical" margin={{ left: 24 }}>
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <BarChart
+                data={topActivities}
+                layout="vertical"
+                margin={{ top: 8, right: 20, left: 8, bottom: 8 }}
+              >
                 <CartesianGrid
                   strokeDasharray="3 3"
                   stroke="color-mix(in oklab, currentColor 10%, transparent)"
                   horizontal={false}
                 />
-                <XAxis type="number" stroke="var(--muted-foreground)" fontSize={11} unit="h" />
+                <XAxis
+                  type="number"
+                  stroke="var(--muted-foreground)"
+                  fontSize={11}
+                  unit="h"
+                  allowDecimals
+                />
                 <YAxis
                   type="category"
                   dataKey="name"
                   stroke="var(--muted-foreground)"
                   fontSize={11}
-                  width={140}
+                  width={112}
+                  tickFormatter={(v: string) => (v.length > 14 ? `${v.slice(0, 13)}…` : v)}
                 />
                 <Tooltip
                   contentStyle={{
@@ -364,9 +393,11 @@ function ReportView({ data, period }: { data: any; period: Period }) {
                     borderRadius: 12,
                     color: "var(--foreground)",
                   }}
-                  formatter={(v: any) => `${v}h`}
+                  formatter={(_v: any, _name: any, item: any) =>
+                    item?.payload?.minutes != null ? formatDuration(item.payload.minutes) : `${_v}h`
+                  }
                 />
-                <Bar dataKey="hours" radius={[0, 8, 8, 0]}>
+                <Bar dataKey="hours" radius={[0, 8, 8, 0]} maxBarSize={32} minPointSize={4}>
                   {topActivities.map((a: any, i: number) => (
                     <Cell
                       key={i}

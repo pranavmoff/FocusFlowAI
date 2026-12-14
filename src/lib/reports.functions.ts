@@ -3,6 +3,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import { generateText, Output } from "ai";
 import { getAiModel, aiTimeoutSignal } from "./ai-provider.server";
+import { formatDate, formatShortDate } from "./format";
 
 const PRODUCTIVE_CATS = new Set(["learning", "work", "fitness", "wellness"]);
 const UNPRODUCTIVE_THRESHOLD = -2;
@@ -54,7 +55,7 @@ export const generateReport = createServerFn({ method: "POST" })
       unprodMin = 0,
       neutralMin = 0;
     const catMap = new Map<string, number>();
-    const actMap = new Map<string, { hours: number; productive: boolean }>();
+    const actMap = new Map<string, { minutes: number; productive: boolean }>();
     for (const r of list) {
       const isUnprod = r.score <= UNPRODUCTIVE_THRESHOLD;
       const isProd = !isUnprod && (PRODUCTIVE_CATS.has(r.category) || r.score >= 3);
@@ -63,8 +64,8 @@ export const generateReport = createServerFn({ method: "POST" })
       else neutralMin += r.duration_minutes;
 
       catMap.set(r.category, (catMap.get(r.category) ?? 0) + r.duration_minutes);
-      const a = actMap.get(r.name) ?? { hours: 0, productive: isProd };
-      a.hours += r.duration_minutes / 60;
+      const a = actMap.get(r.name) ?? { minutes: 0, productive: isProd };
+      a.minutes += r.duration_minutes;
       actMap.set(r.name, a);
     }
 
@@ -80,8 +81,13 @@ export const generateReport = createServerFn({ method: "POST" })
       .sort((a, b) => b.hours - a.hours);
 
     const topActivities = Array.from(actMap.entries())
-      .map(([name, v]) => ({ name, hours: +v.hours.toFixed(1), productive: v.productive }))
-      .sort((a, b) => b.hours - a.hours)
+      .map(([name, v]) => ({
+        name,
+        hours: +(v.minutes / 60).toFixed(2),
+        minutes: v.minutes,
+        productive: v.productive,
+      }))
+      .sort((a, b) => b.minutes - a.minutes)
       .slice(0, 8);
 
     // Per-day or per-bucket series
@@ -102,8 +108,8 @@ export const generateReport = createServerFn({ method: "POST" })
         series.push({
           label:
             period === "weekly"
-              ? d.toLocaleDateString(undefined, { weekday: "short" })
-              : `${d.getMonth() + 1}/${d.getDate()}`,
+              ? d.toLocaleDateString("en-US", { weekday: "short" })
+              : formatShortDate(ds),
           productive: +(p / 60).toFixed(2),
           unproductive: +(u / 60).toFixed(2),
         });
@@ -188,8 +194,8 @@ Return:
       range: {
         start: startStr,
         end: endStr,
-        startLabel: start.toLocaleDateString(),
-        endLabel: end.toLocaleDateString(),
+        startLabel: formatDate(startStr),
+        endLabel: formatDate(endStr),
       },
       totals: {
         totalHours,

@@ -13,9 +13,10 @@ import {
   cardFilename,
   reportFilename,
 } from "@/lib/downloads";
+import { formatCount, pluralize } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/story")({
-  head: () => ({ meta: [{ title: "Life Story, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Life Story | FocusFlow AI" }] }),
   component: StoryPage,
 });
 
@@ -60,7 +61,7 @@ function StoryPage() {
           <p className="text-xs uppercase tracking-widest text-primary">Life story</p>
           <h1 className="font-display text-3xl font-semibold">AI Narrative</h1>
           <p className="text-sm text-muted-foreground">
-            Your productivity, told as a story, grounded in actual numbers.
+            Your productivity, told as a story grounded in actual numbers.
           </p>
         </div>
         <Tabs value={period} onValueChange={(v) => setPeriod(v as Period)}>
@@ -98,14 +99,20 @@ function StoryPage() {
             <BookOpen className="mx-auto h-10 w-10 text-primary" />
             <p className="mt-2 font-display text-lg">No Life Story available yet</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              We need at least {insufficient.requiredEntries} meaningful logged activities before
-              generating your story.
+              We need at least{" "}
+              {formatCount(
+                insufficient.requiredEntries,
+                "meaningful logged activity",
+                "meaningful logged activities",
+              )}{" "}
+              before generating your story.
             </p>
             <p className="mt-4 text-xs uppercase tracking-widest text-muted-foreground">
               Current progress
             </p>
             <p className="font-display text-3xl text-gradient">
-              {insufficient.meaningfulEntries} / {insufficient.requiredEntries} Entries
+              {insufficient.meaningfulEntries} / {insufficient.requiredEntries}{" "}
+              {pluralize(insufficient.requiredEntries, "Entry", "Entries")}
             </p>
           </CardContent>
         </Card>
@@ -116,8 +123,9 @@ function StoryPage() {
           <CardContent className="p-8 text-center">
             <BookOpen className="mx-auto h-10 w-10 text-primary" />
             <p className="mt-2 font-display text-lg">No {period} story yet</p>
-            <p className="text-sm text-muted-foreground">
-              Click "Generate" above , we'll write a narrative from your real data.
+            <p className="mt-1 text-sm text-muted-foreground">
+              Click &ldquo;Generate {period} story&rdquo; above, and we&apos;ll write a narrative
+              from your real data.
             </p>
           </CardContent>
         </Card>

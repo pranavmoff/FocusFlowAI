@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Brain, Loader2 } from "lucide-react";
 
 export const Route = createFileRoute("/auth/recovery")({
-  head: () => ({ meta: [{ title: "Reset your password , FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Reset Password | FocusFlow AI" }] }),
   component: AuthRecoveryPage,
 });
 
@@ -184,7 +184,7 @@ function AuthRecoveryPage() {
   }
 
   return (
-    <div className="grid min-h-screen place-items-center px-4">
+    <main className="grid min-h-screen place-items-center px-4">
       <div className="w-full max-w-md">
         <Link to="/" className="mb-8 flex items-center justify-center gap-2">
           <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-primary shadow-glow">
@@ -290,6 +290,6 @@ function AuthRecoveryPage() {
           )}
         </div>
       </div>
-    </div>
+    </main>
   );
 }

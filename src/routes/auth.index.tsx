@@ -9,7 +9,7 @@ import { toast } from "sonner";
 type Search = { mode?: "signin" | "signup" | "forgot"; verified?: string; reset?: string };
 
 export const Route = createFileRoute("/auth/")({
-  head: () => ({ meta: [{ title: "Sign in , FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Sign In | FocusFlow AI" }] }),
   validateSearch: (s: Record<string, unknown>): Search => ({
     mode: (s.mode as Search["mode"]) ?? undefined,
     verified: typeof s.verified === "string" ? s.verified : undefined,
@@ -96,7 +96,7 @@ function AuthPage() {
   }
 
   return (
-    <div className="grid min-h-screen place-items-center px-4">
+    <main className="grid min-h-screen place-items-center px-4">
       <div className="w-full max-w-md">
         <Link to="/" className="mb-8 flex items-center justify-center gap-2">
           <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-primary shadow-glow">
@@ -219,7 +219,7 @@ function AuthPage() {
           </p>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 

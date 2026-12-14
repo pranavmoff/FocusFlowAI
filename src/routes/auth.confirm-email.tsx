@@ -6,7 +6,7 @@ import { useEmailLinkConfirmation } from "@/lib/use-email-link-confirmation";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/auth/confirm-email")({
-  head: () => ({ meta: [{ title: "Confirm your email , FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Confirm Email | FocusFlow AI" }] }),
   component: AuthConfirmEmailPage,
 });
 
@@ -27,7 +27,7 @@ function AuthConfirmEmailPage() {
   }, [state.status, navigate]);
 
   return (
-    <div className="grid min-h-screen place-items-center px-4">
+    <main className="grid min-h-screen place-items-center px-4">
       <div className="w-full max-w-md">
         <Link to="/" className="mb-8 flex items-center justify-center gap-2">
           <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-primary shadow-glow">
@@ -89,6 +89,6 @@ function AuthConfirmEmailPage() {
           )}
         </div>
       </div>
-    </div>
+    </main>
   );
 }

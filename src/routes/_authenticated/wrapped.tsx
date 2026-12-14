@@ -18,9 +18,10 @@ import {
 } from "lucide-react";
 import { getWrapped } from "@/lib/growth.functions";
 import { downloadElementAsPng, downloadElementAsPdf, cardFilename } from "@/lib/downloads";
+import { formatCount, formatLongDate, pluralize } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/wrapped")({
-  head: () => ({ meta: [{ title: "FocusFlow Wrapped, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "FocusFlow Wrapped | FocusFlow AI" }] }),
   component: WrappedPage,
 });
 
@@ -69,14 +70,15 @@ function WrappedPage() {
             <Gift className="mx-auto h-10 w-10 text-primary" />
             <p className="mt-2 font-display text-lg">No Wrapped available yet</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              We need at least {data.requiredDays} active days of activity before generating your
-              Wrapped.
+              We need at least {formatCount(data.requiredDays, "active day")} of activity before
+              generating your Wrapped.
             </p>
             <p className="mt-4 text-xs uppercase tracking-widest text-muted-foreground">
               Current progress
             </p>
             <p className="font-display text-3xl text-gradient">
-              {data.daysActive} / {data.requiredDays} Days Collected
+              {data.daysActive} / {data.requiredDays} {pluralize(data.requiredDays, "Day", "Days")}{" "}
+              Collected
             </p>
           </CardContent>
         </Card>
@@ -116,7 +118,11 @@ function WrappedPage() {
                 value={`${data.totals!.fitnessHours}h`}
                 tone="accent"
               />
-              <BigStat icon={Flame} label="Longest streak" value={`${data.longestStreak} days`} />
+              <BigStat
+                icon={Flame}
+                label="Longest streak"
+                value={formatCount(data.longestStreak, "day")}
+              />
               <BigStat
                 icon={Trophy}
                 label="Highest score"
@@ -129,13 +135,7 @@ function WrappedPage() {
               <InfoTile
                 label="Most productive day"
                 value={
-                  data.bestDay!.date
-                    ? new Date(data.bestDay!.date).toLocaleDateString(undefined, {
-                        weekday: "long",
-                        month: "short",
-                        day: "numeric",
-                      })
-                    : "Log more to unlock"
+                  data.bestDay!.date ? formatLongDate(data.bestDay!.date) : "Log more to unlock"
                 }
               />
               {data.bestMonth && (

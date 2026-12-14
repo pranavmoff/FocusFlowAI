@@ -16,9 +16,10 @@ import {
   Radar,
 } from "recharts";
 import { downloadElementAsPng, cardFilename } from "@/lib/downloads";
+import { formatCount, pluralize } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/dna")({
-  head: () => ({ meta: [{ title: "Productivity DNA, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Productivity DNA | FocusFlow AI" }] }),
   component: DnaPage,
 });
 
@@ -89,14 +90,14 @@ function DnaPage() {
             <Dna className="mx-auto h-10 w-10 text-primary" />
             <p className="mt-2 font-display text-lg">No Productivity DNA Available Yet</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              We need at least {requiredDays} active days of productivity data before generating
-              your Productivity DNA.
+              We need at least {formatCount(requiredDays, "active day")} of productivity data before
+              generating your Productivity DNA.
             </p>
             <p className="mt-4 text-xs uppercase tracking-widest text-muted-foreground">
               Current progress
             </p>
             <p className="font-display text-3xl text-gradient">
-              {daysActive} / {requiredDays} Days Collected
+              {daysActive} / {requiredDays} {pluralize(requiredDays, "Day")} Collected
             </p>
           </CardContent>
         </Card>

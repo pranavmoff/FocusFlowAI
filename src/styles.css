@@ -57,8 +57,8 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Space Grotesk", "Inter", sans-serif;
+  --font-sans: "Inter", "Inter Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", "Space Grotesk Fallback", "Inter", sans-serif;
 }
 
 :root {
@@ -181,9 +181,33 @@
   color-scheme: dark;
 }
 
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Arial"), local("Segoe UI"), local("Roboto");
+  size-adjust: 107%;
+  ascent-override: 90%;
+  descent-override: 22%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Space Grotesk Fallback";
+  src: local("Arial"), local("Segoe UI"), local("Roboto");
+  size-adjust: 103%;
+  ascent-override: 92%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
 @layer base {
   * {
     border-color: var(--color-border);
+  }
+
+  html {
+    @supports (scrollbar-gutter: stable) {
+      scrollbar-gutter: stable;
+    }
   }
 
   html,

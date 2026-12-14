@@ -170,6 +170,23 @@ const SimSchema = z.object({
   wellnessDeltaMinPerDay: z.number().min(-240).max(240).default(0),
 });
 
+export const getSimulatorStatus = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const since = new Date();
+    since.setDate(since.getDate() - 30);
+    const { data: raw } = await sb(context.supabase)
+      .from("activities")
+      .select("activity_date")
+      .gte("activity_date", since.toISOString().slice(0, 10));
+    const daysActive = activeDays((raw ?? []) as Array<{ activity_date: string }>);
+    return {
+      daysActive,
+      requiredDays: SIMULATOR_MIN_ACTIVE_DAYS,
+      sufficient: daysActive >= SIMULATOR_MIN_ACTIVE_DAYS,
+    };
+  });
+
 export const simulateScenario = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => SimSchema.parse(d))

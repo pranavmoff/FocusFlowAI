@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/auth/callback")({
-  head: () => ({ meta: [{ title: "Signing you in , FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Signing In | FocusFlow AI" }] }),
   component: AuthCallbackPage,
 });
 
@@ -94,12 +94,12 @@ function AuthCallbackPage() {
   }, [navigate]);
 
   return (
-    <div className="grid min-h-screen place-items-center px-4">
+    <main className="grid min-h-screen place-items-center px-4">
       <div className="glass-strong rounded-3xl px-10 py-12 text-center">
         <p className="text-sm font-medium tracking-widest text-muted-foreground">FocusFlow AI</p>
         <h1 className="mt-3 text-2xl font-semibold">{message}</h1>
         <p className="mt-2 text-sm text-muted-foreground">Hang tight, this only takes a moment.</p>
       </div>
-    </div>
+    </main>
   );
 }

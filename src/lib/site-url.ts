@@ -1,21 +1,36 @@
-// Single source of truth for the deployed site URL used in auth redirects.
+// Single source of truth for the deployed site URL used in auth redirects
+// and canonical SEO metadata.
 // Always set VITE_SITE_URL explicitly at build time — locally to
 // http://localhost:8081 (or your dev server origin), in production to your real domain.
+
+export const PRODUCTION_SITE_URL = "https://focus-flow-ai-main.vercel.app";
+
+function isLocalhostUrl(url: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url);
+}
+
+/** Canonical absolute production URL for Open Graph, Twitter cards, and canonical tags. */
+export function getCanonicalSiteUrl(): string {
+  const envUrl = (import.meta.env.VITE_SITE_URL as string | undefined)?.trim();
+  if (envUrl && !isLocalhostUrl(envUrl)) {
+    return envUrl.replace(/\/$/, "");
+  }
+  return PRODUCTION_SITE_URL;
+}
+
+export const CANONICAL_SITE_URL: string = getCanonicalSiteUrl();
 
 export function getSiteUrl(): string {
   if (typeof window !== "undefined" && window.location.origin) {
     const envUrl = import.meta.env.VITE_SITE_URL as string | undefined;
     // In production or custom domains, use env URL if set and non-localhost.
     // In local development, use window.location.origin to match current dev server port automatically.
-    if (envUrl && !envUrl.includes("localhost")) {
+    if (envUrl && !isLocalhostUrl(envUrl)) {
       return envUrl.replace(/\/$/, "");
     }
     return window.location.origin.replace(/\/$/, "");
   }
-  return (
-    (import.meta.env.VITE_SITE_URL as string | undefined)?.replace(/\/$/, "") ||
-    "http://localhost:8081"
-  );
+  return getCanonicalSiteUrl();
 }
 
 export const SITE_URL: string = getSiteUrl();

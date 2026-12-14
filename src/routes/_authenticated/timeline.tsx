@@ -6,7 +6,7 @@ import { GitBranch, Sparkles, Trophy } from "lucide-react";
 import { getTimeline } from "@/lib/growth.functions";
 
 export const Route = createFileRoute("/_authenticated/timeline")({
-  head: () => ({ meta: [{ title: "Growth Timeline, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Growth Timeline | FocusFlow AI" }] }),
   component: TimelinePage,
 });
 

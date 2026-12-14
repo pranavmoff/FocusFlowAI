@@ -4,9 +4,10 @@ import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
 import { getCalendarMonth, getDaySummary } from "@/lib/calendar.functions";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { formatLongDate } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/calendar")({
-  head: () => ({ meta: [{ title: "My Calendar, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "My Calendar | FocusFlow AI" }] }),
   component: CalendarPage,
 });
 
@@ -161,7 +162,7 @@ function CalendarPage() {
               <X className="h-4 w-4" />
             </button>
             <p className="text-xs uppercase tracking-widest text-muted-foreground">Daily summary</p>
-            <h3 className="font-display text-xl">{new Date(selected).toDateString()}</h3>
+            <h3 className="font-display text-xl">{formatLongDate(selected)}</h3>
             {dayQ.isLoading ? (
               <p className="text-sm text-muted-foreground">Loading…</p>
             ) : (

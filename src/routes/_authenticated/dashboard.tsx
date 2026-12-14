@@ -12,7 +12,9 @@ import {
   CartesianGrid,
   BarChart,
   Bar,
+  Legend,
 } from "recharts";
+import { formatDuration, formatShortDate, pluralize } from "@/lib/format";
 import {
   Flame,
   Sparkles,
@@ -27,15 +29,9 @@ import {
 } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
-  head: () => ({ meta: [{ title: "Dashboard , FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Dashboard | FocusFlow AI" }] }),
   component: Dashboard,
 });
-
-function fmtH(min: number) {
-  const h = min / 60;
-  if (h < 1) return `${Math.round(min)}m`;
-  return `${+h.toFixed(1)}h`;
-}
 
 function Dashboard() {
   const fetchDash = useServerFn(getDashboardData);
@@ -48,7 +44,7 @@ function Dashboard() {
   const m = d.metrics;
   const hasData = d.rows.length > 0;
 
-  // 14-day weekly trend , total productive hours per day
+  // 14-day weekly trend: total hours per day by category
   const days: {
     date: string;
     learning: number;
@@ -62,23 +58,20 @@ function Dashboard() {
     const ds = dt.toISOString().slice(0, 10);
     const rows = d.rows.filter((r) => r.activity_date === ds);
     const by = (cat: string) =>
-      +(
-        rows.filter((r) => r.category === cat).reduce((a, r) => a + r.duration_minutes, 0) / 60
-      ).toFixed(2);
+      rows.filter((r) => r.category === cat).reduce((a, r) => a + r.duration_minutes, 0) / 60;
     days.push({
-      date: ds.slice(5),
-      learning:
-        by("learning") +
-        +(
-          rows.filter((r) => r.category === "work").reduce((a, r) => a + r.duration_minutes, 0) / 60
-        ).toFixed(2),
-      fitness: by("fitness"),
-      wellness: by("wellness"),
-      entertainment: by("entertainment"),
+      date: formatShortDate(ds),
+      learning: +(by("learning") + by("work")).toFixed(2),
+      fitness: +by("fitness").toFixed(2),
+      wellness: +by("wellness").toFixed(2),
+      entertainment: +by("entertainment").toFixed(2),
     });
   }
+  const nonZeroTrendDays = days.filter(
+    (day) => day.learning > 0 || day.fitness > 0 || day.wellness > 0 || day.entertainment > 0,
+  ).length;
 
-  // monthly trend , last 4 weeks, total focus-flow approximation per week (sum of constructive hours)
+  // monthly trend: last 4 weeks, constructive hours per week
   const weeks: { label: string; hours: number }[] = [];
   for (let w = 3; w >= 0; w--) {
     const end = new Date();
@@ -92,8 +85,9 @@ function Dashboard() {
       rows
         .filter((r) => ["learning", "work", "fitness", "wellness"].includes(r.category))
         .reduce((a, r) => a + r.duration_minutes, 0) / 60;
-    weeks.push({ label: `${start.getMonth() + 1}/${start.getDate()}`, hours: +hrs.toFixed(1) });
+    weeks.push({ label: formatShortDate(startStr), hours: +hrs.toFixed(1) });
   }
+  const hasWeeklyData = weeks.some((w) => w.hours > 0);
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 pb-24">
@@ -140,7 +134,8 @@ function Dashboard() {
           <div className="mt-5 flex items-center gap-2 rounded-xl bg-surface/60 p-3">
             <Flame className="h-4 w-4 text-warning" />
             <p className="text-sm">
-              <span className="font-semibold">{d.streak}</span> day productive streak
+              <span className="font-semibold">{d.streak}</span> {pluralize(d.streak, "day")}{" "}
+              productive streak
             </p>
           </div>
         </div>
@@ -168,86 +163,129 @@ function Dashboard() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="glass rounded-2xl p-5">
+        <div className="glass min-w-0 overflow-hidden rounded-2xl p-5">
           <h3 className="font-display text-lg">Weekly trend · last 14 days</h3>
           <p className="text-xs text-muted-foreground">Hours per category, per day</p>
-          <div className="mt-4 h-64">
-            <ResponsiveContainer>
-              <AreaChart data={days}>
-                <defs>
-                  <linearGradient id="gL" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="oklch(0.74 0.17 165)" stopOpacity={0.7} />
-                    <stop offset="100%" stopColor="oklch(0.74 0.17 165)" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 6%)" />
-                <XAxis dataKey="date" stroke="oklch(0.7 0.025 260)" fontSize={11} />
-                <YAxis stroke="oklch(0.7 0.025 260)" fontSize={11} unit="h" />
-                <Tooltip
-                  contentStyle={{
-                    background: "oklch(0.22 0.024 265)",
-                    border: "1px solid oklch(1 0 0 / 10%)",
-                    borderRadius: 12,
-                  }}
-                  formatter={(v: any) => `${v}h`}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="learning"
-                  name="Learning"
-                  stroke="oklch(0.74 0.17 165)"
-                  fill="url(#gL)"
-                  strokeWidth={2}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="fitness"
-                  name="Fitness"
-                  stroke="oklch(0.78 0.15 200)"
-                  fillOpacity={0.15}
-                  strokeWidth={2}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="wellness"
-                  name="Wellness"
-                  stroke="oklch(0.8 0.12 320)"
-                  fillOpacity={0.15}
-                  strokeWidth={2}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="entertainment"
-                  name="Entertainment"
-                  stroke="oklch(0.7 0.16 60)"
-                  fillOpacity={0.1}
-                  strokeWidth={2}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+          <div className="mt-4 h-72 w-full min-w-0">
+            {nonZeroTrendDays === 0 ? (
+              <div className="grid h-full place-items-center text-sm text-muted-foreground">
+                No activity data in the last 14 days.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <AreaChart data={days} margin={{ top: 12, right: 16, left: 0, bottom: 4 }}>
+                  <defs>
+                    <linearGradient id="gL" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="oklch(0.74 0.17 165)" stopOpacity={0.65} />
+                      <stop offset="100%" stopColor="oklch(0.74 0.17 165)" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="gFit" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="oklch(0.78 0.15 200)" stopOpacity={0.45} />
+                      <stop offset="100%" stopColor="oklch(0.78 0.15 200)" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="gWell" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="oklch(0.8 0.12 320)" stopOpacity={0.4} />
+                      <stop offset="100%" stopColor="oklch(0.8 0.12 320)" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="gEnt" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="oklch(0.7 0.16 60)" stopOpacity={0.35} />
+                      <stop offset="100%" stopColor="oklch(0.7 0.16 60)" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 6%)" />
+                  <XAxis
+                    dataKey="date"
+                    stroke="oklch(0.7 0.025 260)"
+                    fontSize={11}
+                    minTickGap={18}
+                  />
+                  <YAxis stroke="oklch(0.7 0.025 260)" fontSize={11} unit="h" width={40} />
+                  <Tooltip
+                    contentStyle={{
+                      background: "oklch(0.22 0.024 265)",
+                      border: "1px solid oklch(1 0 0 / 10%)",
+                      borderRadius: 12,
+                    }}
+                    formatter={(v: any) => `${v}h`}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
+                  <Area
+                    type="monotone"
+                    dataKey="learning"
+                    name="Learning & Work"
+                    stroke="oklch(0.74 0.17 165)"
+                    fill="url(#gL)"
+                    strokeWidth={2}
+                    dot={{ r: nonZeroTrendDays <= 2 ? 3.5 : 2 }}
+                    activeDot={{ r: 5 }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="fitness"
+                    name="Fitness"
+                    stroke="oklch(0.78 0.15 200)"
+                    fill="url(#gFit)"
+                    strokeWidth={2}
+                    dot={{ r: nonZeroTrendDays <= 2 ? 3.5 : 2 }}
+                    activeDot={{ r: 5 }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="wellness"
+                    name="Wellness"
+                    stroke="oklch(0.8 0.12 320)"
+                    fill="url(#gWell)"
+                    strokeWidth={2}
+                    dot={{ r: nonZeroTrendDays <= 2 ? 3.5 : 2 }}
+                    activeDot={{ r: 5 }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="entertainment"
+                    name="Entertainment"
+                    stroke="oklch(0.7 0.16 60)"
+                    fill="url(#gEnt)"
+                    strokeWidth={2}
+                    dot={{ r: nonZeroTrendDays <= 2 ? 3.5 : 2 }}
+                    activeDot={{ r: 5 }}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
-        <div className="glass rounded-2xl p-5">
+        <div className="glass min-w-0 overflow-hidden rounded-2xl p-5">
           <h3 className="font-display text-lg">Monthly trend · last 4 weeks</h3>
           <p className="text-xs text-muted-foreground">Constructive hours per week</p>
-          <div className="mt-4 h-64">
-            <ResponsiveContainer>
-              <BarChart data={weeks}>
-                <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 6%)" />
-                <XAxis dataKey="label" stroke="oklch(0.7 0.025 260)" fontSize={11} />
-                <YAxis stroke="oklch(0.7 0.025 260)" fontSize={11} unit="h" />
-                <Tooltip
-                  contentStyle={{
-                    background: "oklch(0.22 0.024 265)",
-                    border: "1px solid oklch(1 0 0 / 10%)",
-                    borderRadius: 12,
-                  }}
-                  formatter={(v: any) => `${v}h`}
-                />
-                <Bar dataKey="hours" fill="oklch(0.74 0.17 165)" radius={[8, 8, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+          <div className="mt-4 h-72 w-full min-w-0">
+            {!hasWeeklyData ? (
+              <div className="grid h-full place-items-center text-sm text-muted-foreground">
+                No constructive activity data in the last 4 weeks.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <BarChart data={weeks} margin={{ top: 12, right: 16, left: 0, bottom: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 6%)" />
+                  <XAxis dataKey="label" stroke="oklch(0.7 0.025 260)" fontSize={11} />
+                  <YAxis stroke="oklch(0.7 0.025 260)" fontSize={11} unit="h" width={40} />
+                  <Tooltip
+                    contentStyle={{
+                      background: "oklch(0.22 0.024 265)",
+                      border: "1px solid oklch(1 0 0 / 10%)",
+                      borderRadius: 12,
+                    }}
+                    formatter={(v: any) => `${v}h`}
+                  />
+                  <Bar
+                    dataKey="hours"
+                    fill="oklch(0.74 0.17 165)"
+                    radius={[8, 8, 0, 0]}
+                    maxBarSize={48}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>
@@ -291,7 +329,7 @@ function HourCard({
     <div className="glass rounded-2xl p-4">
       <Icon className={`h-4 w-4 ${c}`} />
       <p className="mt-2 text-[10px] uppercase tracking-widest text-muted-foreground">{label}</p>
-      <p className={`mt-1 font-display text-xl font-semibold ${c}`}>{fmtH(min)}</p>
+      <p className={`mt-1 font-display text-xl font-semibold ${c}`}>{formatDuration(min)}</p>
     </div>
   );
 }

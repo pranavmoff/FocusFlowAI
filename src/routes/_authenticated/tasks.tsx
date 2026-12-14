@@ -10,19 +10,12 @@ import {
   deleteTask,
 } from "@/lib/tasks.functions";
 import { HoursMinutesInput, totalMinutes } from "@/components/HoursMinutesInput";
+import { formatDate, formatDuration } from "@/lib/format";
 import { Plus, Trash2, X, Clock } from "lucide-react";
 import { toast } from "sonner";
 
-function fmtDuration(min: number) {
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  if (h && m) return `${h}h ${m}m`;
-  if (h) return `${h}h`;
-  return `${m}m`;
-}
-
 export const Route = createFileRoute("/_authenticated/tasks")({
-  head: () => ({ meta: [{ title: "Tasks, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Tasks | FocusFlow AI" }] }),
   component: TasksPage,
 });
 
@@ -293,11 +286,11 @@ function TaskCard({ task, onToggle, onSub, onDelete }: any) {
             <p className="mt-1 text-xs text-muted-foreground">{task.description}</p>
           )}
           {task.due_date && (
-            <p className="mt-1 text-xs text-muted-foreground">Due {task.due_date}</p>
+            <p className="mt-1 text-xs text-muted-foreground">Due {formatDate(task.due_date)}</p>
           )}
           {task.estimated_minutes ? (
             <p className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <Clock className="h-3 w-3" /> {fmtDuration(task.estimated_minutes)}
+              <Clock className="h-3 w-3" /> {formatDuration(task.estimated_minutes)}
             </p>
           ) : null}
           {task.subtasks.length > 0 && (

@@ -10,23 +10,17 @@ import {
   listRecentActivities,
 } from "@/lib/activities.functions";
 import { HoursMinutesInput, totalMinutes, fromMinutes } from "@/components/HoursMinutesInput";
+import { formatCount, formatDate, formatDuration } from "@/lib/format";
 import { Loader2, Plus, Pencil, Trash2, Check, X } from "lucide-react";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_authenticated/log")({
-  head: () => ({ meta: [{ title: "Log activity, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Log Activity | FocusFlow AI" }] }),
   component: LogPage,
 });
 
 function today() {
   return new Date().toISOString().slice(0, 10);
-}
-function fmtDuration(min: number) {
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  if (h && m) return `${h}h ${m}m`;
-  if (h) return `${h}h`;
-  return `${m}m`;
 }
 
 const MAIN_SUGGESTIONS = [
@@ -258,7 +252,9 @@ function LogPage() {
       <div className="glass rounded-3xl p-5">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-lg">Recent activities</h2>
-          <span className="text-xs text-muted-foreground">{items.length} entries</span>
+          <span className="text-xs text-muted-foreground">
+            {formatCount(items.length, "entry", "entries")}
+          </span>
         </div>
 
         <div className="mt-3 divide-y divide-border/60">
@@ -328,11 +324,13 @@ function LogPage() {
                         <span className="text-muted-foreground"> · {item.sub_activity}</span>
                       ) : null}
                     </p>
-                    <p className="text-xs text-muted-foreground">{item.activity_date}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatDate(item.activity_date)}
+                    </p>
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-sm tabular-nums">
-                      {fmtDuration(item.duration_minutes)}
+                      {formatDuration(item.duration_minutes)}
                     </span>
                     <button
                       onClick={() => startEdit(item)}

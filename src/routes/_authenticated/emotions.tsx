@@ -11,9 +11,10 @@ import {
 } from "@/lib/emotions.functions";
 import { Loader2, Lock, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
+import { formatDateTime } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/emotions")({
-  head: () => ({ meta: [{ title: "Emotion Dumper, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Emotions | FocusFlow AI" }] }),
   component: EmotionsPage,
 });
 
@@ -212,9 +213,7 @@ function EmotionsPage() {
                   <span className="text-2xl">{meta?.emoji}</span>
                   <div>
                     <p className="text-sm font-medium capitalize">{e.emotion}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {new Date(e.created_at).toLocaleString()}
-                    </p>
+                    <p className="text-xs text-muted-foreground">{formatDateTime(e.created_at)}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">

@@ -1,24 +1,24 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import puppeteer from 'puppeteer';
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import puppeteer from "puppeteer";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.dirname(__dirname);
 
-const mdPath = path.join(projectRoot, 'docs', 'FocusFlowAI_Complete_Project_Journey.md');
-const pdfPath = path.join(projectRoot, 'docs', 'FocusFlowAI_Complete_Project_Journey.pdf');
+const mdPath = path.join(projectRoot, "docs", "FocusFlowAI_Complete_Project_Journey.md");
+const pdfPath = path.join(projectRoot, "docs", "FocusFlowAI_Complete_Project_Journey.pdf");
 
-console.log('Reading markdown from:', mdPath);
-let mdContent = fs.readFileSync(mdPath, 'utf8');
+console.log("Reading markdown from:", mdPath);
+let mdContent = fs.readFileSync(mdPath, "utf8");
 
 // Convert local image paths to base64 Data URLs so Puppeteer embeds them reliably
 mdContent = mdContent.replace(/!\[(.*?)\]\((docs\/screenshots\/.*?)\)/g, (match, alt, relPath) => {
   const fullPath = path.join(projectRoot, relPath);
   if (fs.existsSync(fullPath)) {
     const ext = path.extname(fullPath).slice(1);
-    const base64 = fs.readFileSync(fullPath).toString('base64');
+    const base64 = fs.readFileSync(fullPath).toString("base64");
     return `![${alt}](data:image/${ext};base64,${base64})`;
   }
   return match;
@@ -30,12 +30,14 @@ function markdownToHtml(md) {
 
   // Escape HTML entities inside inline code first
   html = html.replace(/`([^`]+)`/g, (m, code) => {
-    return '<code>' + code.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</code>';
+    return (
+      "<code>" + code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</code>"
+    );
   });
 
   // Code blocks ```lang ... ```
   html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (m, lang, code) => {
-    const escaped = code.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const escaped = code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     return `<pre class="code-block ${lang}"><code>${escaped}</code></pre>`;
   });
 
@@ -45,44 +47,59 @@ function markdownToHtml(md) {
     if (lines.length < 2) return match;
     const headerLine = lines[0];
     const dividerLine = lines[1];
-    if (!dividerLine.includes('---')) return match;
+    if (!dividerLine.includes("---")) return match;
 
-    const headers = headerLine.split('|').slice(1, -1).map(h => h.trim());
-    const rows = lines.slice(2).map(line => line.split('|').slice(1, -1).map(c => c.trim()));
+    const headers = headerLine
+      .split("|")
+      .slice(1, -1)
+      .map((h) => h.trim());
+    const rows = lines.slice(2).map((line) =>
+      line
+        .split("|")
+        .slice(1, -1)
+        .map((c) => c.trim()),
+    );
 
     let tableHtml = '<table class="data-table"><thead><tr>';
-    headers.forEach(h => { tableHtml += `<th>${h}</th>`; });
-    tableHtml += '</tr></thead><tbody>';
-    rows.forEach(r => {
-      tableHtml += '<tr>';
-      r.forEach(c => { tableHtml += `<td>${c}</td>`; });
-      tableHtml += '</tr>';
+    headers.forEach((h) => {
+      tableHtml += `<th>${h}</th>`;
     });
-    tableHtml += '</tbody></table>';
+    tableHtml += "</tr></thead><tbody>";
+    rows.forEach((r) => {
+      tableHtml += "<tr>";
+      r.forEach((c) => {
+        tableHtml += `<td>${c}</td>`;
+      });
+      tableHtml += "</tr>";
+    });
+    tableHtml += "</tbody></table>";
     return tableHtml;
   });
 
   // Headers
-  html = html.replace(/^###### (.*$)/gim, '<h6>$1</h6>');
-  html = html.replace(/^##### (.*$)/gim, '<h5>$1</h5>');
-  html = html.replace(/^#### (.*$)/gim, '<h4>$1</h4>');
-  html = html.replace(/^### (.*$)/gim, '<h3>$1</h3>');
+  html = html.replace(/^###### (.*$)/gim, "<h6>$1</h6>");
+  html = html.replace(/^##### (.*$)/gim, "<h5>$1</h5>");
+  html = html.replace(/^#### (.*$)/gim, "<h4>$1</h4>");
+  html = html.replace(/^### (.*$)/gim, "<h3>$1</h3>");
   html = html.replace(/^## (.*$)/gim, '<h2 class="section-title">$1</h2>');
   html = html.replace(/^# (.*$)/gim, '<h1 class="document-title">$1</h1>');
 
   // Blockquotes
-  html = html.replace(/^\> (.*$)/gim, '<blockquote>$1</blockquote>');
+  html = html.replace(/^\> (.*$)/gim, "<blockquote>$1</blockquote>");
 
   // Images
-  html = html.replace(/!\[(.*?)\]\((.*?)\)/g, '<div class="img-container"><img src="$2" alt="$1" /><p class="caption">$1</p></div>');
+  html = html.replace(
+    /!\[(.*?)\]\((.*?)\)/g,
+    '<div class="img-container"><img src="$2" alt="$1" /><p class="caption">$1</p></div>',
+  );
 
   // Links
   html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
 
   // Bold & Italic
-  html = html.replace(/\*\*\*(.*?)\*\*\*/g, '<strong><em>$1</em></strong>');
-  html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/\*(.*?)\*/g, '<em>$1</em>');
+  html = html.replace(/\*\*\*(.*?)\*\*\*/g, "<strong><em>$1</em></strong>");
+  html = html.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/\*(.*?)\*/g, "<em>$1</em>");
 
   // Math equations $...$ and $$...$$
   html = html.replace(/\$\$([\s\S]*?)\$\$/g, '<div class="math-block"><code>$1</code></div>');
@@ -92,25 +109,40 @@ function markdownToHtml(md) {
   html = html.replace(/^---$/gim, '<hr class="divider" />');
 
   // Unordered list items
-  html = html.replace(/^\s*-\s+(.*$)/gim, '<li>$1</li>');
+  html = html.replace(/^\s*-\s+(.*$)/gim, "<li>$1</li>");
   // Ordered list items
   html = html.replace(/^\s*\d+\.\s+(.*$)/gim, '<li class="ordered">$1</li>');
 
   // Wrap lists
-  html = html.replace(/(<li>(?:(?!<li class="ordered">)[\s\S])*?<\/li>)/gim, (m) => `<ul>${m}</ul>`);
-  html = html.replace(/(<li class="ordered">[\s\S]*?<\/li>)/gim, (m) => `<ol>${m.replace(/class="ordered"/g, '')}</ol>`);
+  html = html.replace(
+    /(<li>(?:(?!<li class="ordered">)[\s\S])*?<\/li>)/gim,
+    (m) => `<ul>${m}</ul>`,
+  );
+  html = html.replace(
+    /(<li class="ordered">[\s\S]*?<\/li>)/gim,
+    (m) => `<ol>${m.replace(/class="ordered"/g, "")}</ol>`,
+  );
 
   // Paragraphs
   const split = html.split(/\n\n+/);
-  html = split.map(chunk => {
-    const trimmed = chunk.trim();
-    if (trimmed.startsWith('<h') || trimmed.startsWith('<table') || trimmed.startsWith('<pre') ||
-        trimmed.startsWith('<div') || trimmed.startsWith('<ul') || trimmed.startsWith('<ol') ||
-        trimmed.startsWith('<blockquote') || trimmed.startsWith('<hr')) {
-      return trimmed;
-    }
-    return `<p>${trimmed.replace(/\n/g, '<br />')}</p>`;
-  }).join('\n\n');
+  html = split
+    .map((chunk) => {
+      const trimmed = chunk.trim();
+      if (
+        trimmed.startsWith("<h") ||
+        trimmed.startsWith("<table") ||
+        trimmed.startsWith("<pre") ||
+        trimmed.startsWith("<div") ||
+        trimmed.startsWith("<ul") ||
+        trimmed.startsWith("<ol") ||
+        trimmed.startsWith("<blockquote") ||
+        trimmed.startsWith("<hr")
+      ) {
+        return trimmed;
+      }
+      return `<p>${trimmed.replace(/\n/g, "<br />")}</p>`;
+    })
+    .join("\n\n");
 
   return html;
 }
@@ -277,31 +309,33 @@ const fullHtml = `<!DOCTYPE html>
 </body>
 </html>`;
 
-const tempHtmlPath = path.join(projectRoot, 'docs', 'temp_pdf_render.html');
-fs.writeFileSync(tempHtmlPath, fullHtml, 'utf8');
+const tempHtmlPath = path.join(projectRoot, "docs", "temp_pdf_render.html");
+fs.writeFileSync(tempHtmlPath, fullHtml, "utf8");
 
-console.log('Rendering PDF via Puppeteer...');
+console.log("Rendering PDF via Puppeteer...");
 (async () => {
   const browser = await puppeteer.launch({
     headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox']
+    args: ["--no-sandbox", "--disable-setuid-sandbox"],
   });
   const page = await browser.newPage();
-  await page.setContent(fullHtml, { waitUntil: 'load' });
+  await page.setContent(fullHtml, { waitUntil: "load" });
 
   await page.pdf({
     path: pdfPath,
-    format: 'A4',
+    format: "A4",
     printBackground: true,
     displayHeaderFooter: true,
-    headerTemplate: '<div style="font-size: 8pt; font-family: sans-serif; color: #94a3b8; width: 100%; text-align: right; padding-right: 15mm;">FocusFlow AI — Complete Engineering & Product Journey</div>',
-    footerTemplate: '<div style="font-size: 8pt; font-family: sans-serif; color: #94a3b8; width: 100%; text-align: center;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>',
+    headerTemplate:
+      '<div style="font-size: 8pt; font-family: sans-serif; color: #94a3b8; width: 100%; text-align: right; padding-right: 15mm;">FocusFlow AI — Complete Engineering & Product Journey</div>',
+    footerTemplate:
+      '<div style="font-size: 8pt; font-family: sans-serif; color: #94a3b8; width: 100%; text-align: center;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>',
     margin: {
-      top: '25mm',
-      bottom: '25mm',
-      left: '15mm',
-      right: '15mm'
-    }
+      top: "25mm",
+      bottom: "25mm",
+      left: "15mm",
+      right: "15mm",
+    },
   });
 
   await browser.close();
@@ -311,5 +345,7 @@ console.log('Rendering PDF via Puppeteer...');
   }
 
   const stats = fs.statSync(pdfPath);
-  console.log(`PDF successfully generated: ${pdfPath} (${(stats.size / 1024 / 1024).toFixed(2)} MB)`);
+  console.log(
+    `PDF successfully generated: ${pdfPath} (${(stats.size / 1024 / 1024).toFixed(2)} MB)`,
+  );
 })();

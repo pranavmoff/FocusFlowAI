@@ -19,9 +19,10 @@ import {
   Target,
 } from "lucide-react";
 import { toast } from "sonner";
+import { pluralize, formatCount } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/habits")({
-  head: () => ({ meta: [{ title: "Habits, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Habits | FocusFlow AI" }] }),
   component: HabitsPage,
 });
 
@@ -142,7 +143,7 @@ function HabitsPage() {
               <s.icon className="h-4 w-4 text-primary" />
             </div>
             <p className="mt-2 font-display text-3xl">{s.value}</p>
-            <p className="text-xs text-muted-foreground">completions</p>
+            <p className="text-xs text-muted-foreground">{pluralize(s.value, "completion")}</p>
           </div>
         ))}
       </div>
@@ -226,9 +227,9 @@ function HabitsPage() {
                     <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
                         <Flame className="h-3 w-3 text-orange-400" />
-                        {h.current_streak}d streak
+                        {formatCount(h.current_streak, "day")} streak
                       </span>
-                      <span>Best {h.longest_streak}d</span>
+                      <span>Best {formatCount(h.longest_streak, "day")}</span>
                       <span>{h.completion_rate_30d}% in 30d</span>
                     </div>
                   </div>

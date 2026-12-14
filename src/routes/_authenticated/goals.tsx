@@ -6,10 +6,11 @@ import { listGoals, createGoal, deleteGoal } from "@/lib/goals.functions";
 import { CATEGORY_META, type Category } from "@/lib/scoring";
 import { Target, Plus, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { HoursMinutesInput, totalMinutes, fromMinutes } from "@/components/HoursMinutesInput";
+import { HoursMinutesInput, totalMinutes } from "@/components/HoursMinutesInput";
+import { formatDuration } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/goals")({
-  head: () => ({ meta: [{ title: "Goals , FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "Goals | FocusFlow AI" }] }),
   component: GoalsPage,
 });
 
@@ -164,8 +165,8 @@ function GoalsPage() {
             </div>
             <div className="mt-4 flex items-end justify-between">
               <p className="text-sm">
-                {fmtHM(g.achieved_minutes)}
-                <span className="text-muted-foreground"> / {fmtHM(g.target_minutes)}</span>
+                {formatDuration(g.achieved_minutes)}
+                <span className="text-muted-foreground"> / {formatDuration(g.target_minutes)}</span>
               </p>
               <p className="font-display text-lg">{g.pct}%</p>
             </div>
@@ -247,11 +248,4 @@ function Select({
       </select>
     </label>
   );
-}
-
-function fmtHM(total: number): string {
-  const { hours, minutes } = fromMinutes(total);
-  if (hours <= 0) return `${minutes}m`;
-  if (minutes === 0) return `${hours}h`;
-  return `${hours}h ${minutes}m`;
 }

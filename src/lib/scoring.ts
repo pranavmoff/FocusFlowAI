@@ -152,7 +152,7 @@ export function derivePersona(m: MetricBreakdown): { name: string; reason: strin
   if (m.deepWorkMin >= 600 && m.focus >= 60)
     return {
       name: "Focused Builder",
-      reason: "You ship , most of your time is deep building work.",
+      reason: "You ship: most of your time is deep building work.",
     };
   if (m.distraction >= 50 && m.productivity >= 50)
     return {

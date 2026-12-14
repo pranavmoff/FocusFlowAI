@@ -4,24 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { User, Mail, CalendarDays, Sparkles } from "lucide-react";
 import { getMyProfile } from "@/lib/profile.functions";
+import { formatDate, pluralize } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/settings")({
-  head: () => ({ meta: [{ title: "My Profile, FocusFlow AI" }] }),
+  head: () => ({ meta: [{ title: "My Profile | FocusFlow AI" }] }),
   component: ProfilePage,
 });
-
-function formatDate(iso: string | null) {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleDateString(undefined, {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    });
-  } catch {
-    return "—";
-  }
-}
 
 function daysSince(iso: string | null) {
   if (!iso) return 0;
@@ -46,7 +34,7 @@ function ProfilePage() {
   const memberSince = me.data.memberSince ?? null;
   const days = daysSince(memberSince);
   const memberSinceLabel = memberSince ? formatDate(memberSince) : "Just now";
-  const daysLabel = memberSince ? `${days} ${days === 1 ? "Day" : "Days"}` : "Less than a day";
+  const daysLabel = memberSince ? `${days} ${pluralize(days, "Day")}` : "Less than a day";
 
   return (
     <div className="mx-auto max-w-2xl space-y-6 pb-24">
