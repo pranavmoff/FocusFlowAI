@@ -162,12 +162,17 @@ export function AppShell({ children }: { children: ReactNode }) {
     setDrawerOpen(false);
   }, [pathname]);
 
-  // Lock body scroll while drawer open
+  // Lock body scroll and listen for Escape while drawer open
   useEffect(() => {
     if (typeof document === "undefined") return;
     document.body.style.overflow = drawerOpen ? "hidden" : "";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && drawerOpen) setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = "";
+      window.removeEventListener("keydown", onKeyDown);
     };
   }, [drawerOpen]);
 
@@ -180,6 +185,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen md:grid md:grid-cols-[260px_minmax(0,1fr)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {/* Desktop sidebar */}
       <aside className="hidden border-r border-border/60 bg-sidebar/60 backdrop-blur md:sticky md:top-0 md:block md:h-screen">
         <div className="flex h-full flex-col">
@@ -278,8 +289,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
 
       <main
+        id="main-content"
+        tabIndex={-1}
         key={pathname}
-        className="min-w-0 px-4 py-6 motion-safe:animate-fade-up md:px-10 md:py-10"
+        className="min-w-0 px-4 py-6 outline-none motion-safe:animate-fade-up md:px-10 md:py-10"
       >
         {children}
       </main>

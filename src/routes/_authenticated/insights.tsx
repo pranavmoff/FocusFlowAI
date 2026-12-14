@@ -117,6 +117,8 @@ function ReportsPage() {
         {(["weekly", "monthly", "yearly"] as Period[]).map((p) => (
           <button
             key={p}
+            type="button"
+            aria-pressed={period === p}
             onClick={() => setPeriod(p)}
             className={`rounded-full px-5 py-2 text-sm font-medium capitalize transition ${
               period === p
@@ -142,6 +144,7 @@ function ReportsPage() {
         <div className="glass rounded-3xl p-8 text-center">
           <p className="text-destructive">Couldn't generate the report.</p>
           <button
+            type="button"
             onClick={() => q.refetch()}
             className="mt-4 rounded-full border border-border px-4 py-2 text-sm"
           >

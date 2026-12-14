@@ -20,11 +20,17 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { formatCount, formatDate, formatDateTime, formatDuration } from "@/lib/format";
 import {
   Plus,
   Trash2,
-  X,
   Clock,
   RotateCcw,
   CheckCircle2,
@@ -243,6 +249,7 @@ function TasksPage() {
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
+            aria-expanded={showCompleted}
             onClick={() => setShowCompleted((s) => !s)}
             className="flex items-center gap-2 text-left"
           >
@@ -287,27 +294,33 @@ function TasksPage() {
         )}
       </section>
 
-      {open && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4">
-          <form
-            onSubmit={submit}
-            noValidate
-            className="relative w-full max-w-lg space-y-3 rounded-3xl bg-surface p-6 shadow-2xl"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                setFormErrors({});
-              }}
-              aria-label="Close new task modal"
-              className="absolute right-3 top-3 rounded-full bg-surface/60 p-1"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <h3 className="font-display text-lg">New task</h3>
-            <div>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!creating && !nextOpen) {
+            setOpen(false);
+            setFormErrors({});
+          }
+        }}
+      >
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto rounded-3xl">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg">New task</DialogTitle>
+            <DialogDescription className="sr-only">
+              Create a new task with optional priority, due date, time estimate, and subtasks.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={submit} noValidate className="space-y-3">
+            <div className="space-y-1">
+              <label
+                htmlFor="new-task-title"
+                className="text-xs uppercase tracking-widest text-muted-foreground"
+              >
+                Title
+              </label>
               <input
+                id="new-task-title"
+                name="title"
                 ref={titleInputRef}
                 value={title}
                 onChange={(e) => {
@@ -315,7 +328,6 @@ function TasksPage() {
                   if (formErrors.title) setFormErrors((f) => ({ ...f, title: undefined }));
                 }}
                 placeholder="Task title"
-                aria-label="Task title"
                 aria-invalid={Boolean(formErrors.title)}
                 aria-describedby={formErrors.title ? "task-title-err" : undefined}
                 maxLength={200}
@@ -324,43 +336,76 @@ function TasksPage() {
               {formErrors.title && (
                 <p
                   id="task-title-err"
+                  role="alert"
                   className="mt-1 flex items-center gap-1 text-xs text-destructive"
                 >
                   <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {formErrors.title}
                 </p>
               )}
             </div>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Description (optional)"
-              maxLength={1000}
-              className="h-20 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={priority}
-                onChange={(e) => setPriority(e.target.value as any)}
-                className="rounded-xl border border-border bg-background px-3 py-2 text-sm"
+            <div className="space-y-1">
+              <label
+                htmlFor="new-task-description"
+                className="text-xs uppercase tracking-widest text-muted-foreground"
               >
-                <option value="low">Low priority</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-              </select>
-              <input
-                type="date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                Description (optional)
+              </label>
+              <textarea
+                id="new-task-description"
+                name="description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Description (optional)"
+                maxLength={1000}
+                className="h-20 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
               />
             </div>
-            <div className="space-y-1.5">
-              <p className="text-xs uppercase tracking-widest text-muted-foreground">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label
+                  htmlFor="new-task-priority"
+                  className="text-xs uppercase tracking-widest text-muted-foreground"
+                >
+                  Priority
+                </label>
+                <select
+                  id="new-task-priority"
+                  name="priority"
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value as any)}
+                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                >
+                  <option value="low">Low priority</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="new-task-due"
+                  className="text-xs uppercase tracking-widest text-muted-foreground"
+                >
+                  Due date
+                </label>
+                <input
+                  id="new-task-due"
+                  name="due_date"
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+            <fieldset className="space-y-1.5">
+              <legend className="text-xs uppercase tracking-widest text-muted-foreground">
                 Estimated time (optional)
-              </p>
+              </legend>
               <HoursMinutesInput
                 hours={estHours}
                 minutes={estMinutes}
+                hoursName="estimated_hours"
+                minutesName="estimated_minutes"
                 onChange={({ hours: h, minutes: m }) => {
                   setEstHours(h);
                   setEstMinutes(m);
@@ -368,16 +413,19 @@ function TasksPage() {
                 }}
               />
               {formErrors.est && (
-                <p className="mt-1 flex items-center gap-1 text-xs text-destructive">
+                <p role="alert" className="mt-1 flex items-center gap-1 text-xs text-destructive">
                   <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {formErrors.est}
                 </p>
               )}
-            </div>
+            </fieldset>
             <div className="space-y-2">
               <p className="text-xs uppercase tracking-widest text-muted-foreground">Subtasks</p>
               {subs.map((s, i) => (
                 <div key={i} className="flex gap-2">
                   <input
+                    id={`new-task-subtask-${i}`}
+                    name={`subtask_${i}`}
+                    aria-label={`Subtask ${i + 1}`}
                     value={s}
                     onChange={(e) =>
                       setSubs((arr) => arr.map((x, j) => (j === i ? e.target.value : x)))
@@ -417,8 +465,8 @@ function TasksPage() {
               {creating ? "Creating…" : "Create"}
             </button>
           </form>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog
         open={Boolean(pendingDelete)}

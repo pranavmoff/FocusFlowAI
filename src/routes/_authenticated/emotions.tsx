@@ -9,10 +9,18 @@ import {
   decryptEmotionNote,
   deleteEmotionEntry,
 } from "@/lib/emotions.functions";
-import { Loader2, Lock, Trash2, X, Heart } from "lucide-react";
+import { Loader2, Lock, Trash2, Heart } from "lucide-react";
 import { toast } from "sonner";
 import { formatDateTime } from "@/lib/format";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 
 export const Route = createFileRoute("/_authenticated/emotions")({
   head: () => ({ meta: [{ title: "Emotions | FocusFlow AI" }] }),
@@ -182,8 +190,11 @@ function EmotionsPage() {
 
       <div className="glass rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4">
         <div className="flex items-start gap-3">
-          <Lock className="mt-0.5 h-4 w-4 text-emerald-400" />
-          <p className="text-xs text-emerald-100/80">
+          <Lock
+            className="mt-0.5 h-4 w-4 text-emerald-600 dark:text-emerald-400"
+            aria-hidden="true"
+          />
+          <p className="text-xs text-emerald-900 dark:text-emerald-100/90">
             Your journal entries are private and encrypted. FocusFlow AI does not analyze or store
             the content of your notes for productivity scoring.
           </p>
@@ -194,13 +205,16 @@ function EmotionsPage() {
         {EMOTIONS.map((em) => (
           <button
             key={em.key}
+            type="button"
             onClick={() => {
               setActive(em);
               setNote("");
             }}
             className={`group flex flex-col items-center gap-2 rounded-2xl border ${em.border} ${em.bg} p-4 backdrop-blur transition hover:scale-105`}
           >
-            <span className="text-3xl">{em.emoji}</span>
+            <span className="text-3xl" aria-hidden="true">
+              {em.emoji}
+            </span>
             <span className="text-xs font-medium">{em.label}</span>
           </button>
         ))}
@@ -237,8 +251,9 @@ function EmotionsPage() {
                 <div className="flex items-center gap-2">
                   {e.has_note && (
                     <button
+                      type="button"
                       onClick={() => openNote(e.id, e.emotion)}
-                      className="rounded-full border border-border px-3 py-1 text-xs"
+                      className="rounded-full border border-border px-3 py-1 text-xs transition hover:bg-surface"
                     >
                       Open note
                     </button>
@@ -300,67 +315,73 @@ function EmotionsPage() {
       </section>
 
       {/* Note modal */}
-      {active && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4">
-          <div
-            className={`relative w-full max-w-md rounded-3xl bg-gradient-to-br ${active.card} p-6 text-slate-900 shadow-2xl`}
-          >
-            <button
-              onClick={() => setActive(null)}
-              className="absolute right-3 top-3 rounded-full bg-black/10 p-1"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <div className="text-center">
-              <p className="text-5xl">{active.emoji}</p>
-              <p className="mt-2 font-display text-xl font-semibold">{active.label}</p>
-            </div>
+      <Dialog open={Boolean(active)} onOpenChange={(open) => !open && !saving && setActive(null)}>
+        <DialogContent
+          className={`max-w-md rounded-3xl border-0 bg-gradient-to-br ${active?.card ?? ""} text-slate-900 shadow-2xl`}
+        >
+          <DialogHeader className="items-center text-center sm:text-center">
+            <span className="text-5xl" aria-hidden="true">
+              {active?.emoji}
+            </span>
+            <DialogTitle className="font-display text-xl font-semibold text-slate-900">
+              {active?.label}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-700">
+              Private and server-encrypted reflection note
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="emotion-note-input" className="text-xs font-medium text-slate-800">
+              Reflection note (optional)
+            </Label>
             <textarea
+              id="emotion-note-input"
+              name="emotionNote"
               autoFocus
               value={note}
               onChange={(e) => setNote(e.target.value)}
               maxLength={2000}
               placeholder="Why do you feel this way? (optional, private and encrypted)"
-              className="mt-4 h-32 w-full resize-none rounded-2xl border-0 bg-white/70 p-3 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-white"
+              className="h-32 w-full resize-none rounded-2xl border-0 bg-white/75 p-3 text-sm text-slate-900 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-900"
             />
-            <div className="mt-4 flex gap-2">
-              <button
-                onClick={() => setActive(null)}
-                className="flex-1 rounded-full bg-white/30 py-2 text-sm font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={save}
-                disabled={saving}
-                className="flex-1 rounded-full bg-slate-900 py-2 text-sm font-medium text-white"
-              >
-                {saving ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : "Save"}
-              </button>
-            </div>
           </div>
-        </div>
-      )}
-
-      {reading && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4">
-          <div className="relative w-full max-w-md rounded-3xl bg-surface p-6 shadow-2xl">
+          <div className="flex gap-2 pt-1">
             <button
               type="button"
-              onClick={() => setReading(null)}
-              aria-label="Close note"
-              className="absolute right-3 top-3 rounded-full bg-surface/60 p-1"
+              onClick={() => setActive(null)}
+              disabled={saving}
+              className="flex-1 rounded-full bg-white/40 py-2 text-sm font-medium text-slate-900 transition hover:bg-white/60"
             >
-              <X className="h-4 w-4" />
+              Cancel
             </button>
-            <p className="text-xs uppercase tracking-widest text-muted-foreground">Your note</p>
-            <p className="mt-1 font-display text-lg capitalize">{reading.emotion}</p>
-            <p className="mt-4 whitespace-pre-wrap text-sm">
-              {reading.note || <span className="text-muted-foreground">(empty)</span>}
-            </p>
+            <button
+              type="button"
+              onClick={save}
+              disabled={saving}
+              className="flex-1 rounded-full bg-slate-900 py-2 text-sm font-medium text-white transition hover:bg-slate-800 disabled:opacity-60"
+            >
+              {saving ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : "Save"}
+            </button>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(reading)} onOpenChange={(open) => !open && setReading(null)}>
+        <DialogContent className="max-w-md rounded-3xl">
+          <DialogHeader>
+            <p className="text-xs uppercase tracking-widest text-muted-foreground">Your note</p>
+            <DialogTitle className="font-display text-lg capitalize">
+              {reading?.emotion ?? ""}
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              Decrypted emotional reflection note
+            </DialogDescription>
+          </DialogHeader>
+          <p className="whitespace-pre-wrap text-sm">
+            {reading?.note || <span className="text-muted-foreground">(empty)</span>}
+          </p>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={Boolean(pendingDeleteId)}

@@ -270,7 +270,11 @@ function HabitsPage() {
       </div>
 
       {celebration && (
-        <div className="glass-strong flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/40 bg-primary/10 p-4">
+        <div
+          role="status"
+          aria-live="polite"
+          className="glass-strong flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/40 bg-primary/10 p-4"
+        >
           <div className="flex items-center gap-3">
             <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-primary text-primary-foreground shadow-glow">
               <Sparkles className="h-5 w-5" />

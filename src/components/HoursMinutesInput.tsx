@@ -7,6 +7,8 @@ interface Props {
   maxHours?: number;
   className?: string;
   disabled?: boolean;
+  hoursName?: string;
+  minutesName?: string;
 }
 
 /** Two-field Hours : Minutes input. Hours 0–maxHours, Minutes 0–59. */
@@ -17,6 +19,8 @@ export function HoursMinutesInput({
   maxHours = 24,
   className,
   disabled,
+  hoursName = "hours",
+  minutesName = "minutes",
 }: Props) {
   const id = useId();
   function setH(v: string) {
@@ -34,6 +38,7 @@ export function HoursMinutesInput({
       <div className="flex-1">
         <input
           id={`${id}-h`}
+          name={hoursName}
           type="number"
           inputMode="numeric"
           min={0}
@@ -42,17 +47,22 @@ export function HoursMinutesInput({
           value={Number.isFinite(hours) ? hours : 0}
           onChange={(e) => setH(e.target.value)}
           disabled={disabled}
-          aria-label="Hours"
           className={baseInput}
         />
-        <p className="mt-1 text-center text-[10px] uppercase tracking-widest text-muted-foreground">
+        <label
+          htmlFor={`${id}-h`}
+          className="mt-1 block text-center text-[10px] uppercase tracking-widest text-muted-foreground"
+        >
           Hours
-        </p>
+        </label>
       </div>
-      <span className="pb-5 text-lg font-semibold text-muted-foreground">:</span>
+      <span className="pb-5 text-lg font-semibold text-muted-foreground" aria-hidden="true">
+        :
+      </span>
       <div className="flex-1">
         <input
           id={`${id}-m`}
+          name={minutesName}
           type="number"
           inputMode="numeric"
           min={0}
@@ -61,12 +71,14 @@ export function HoursMinutesInput({
           value={Number.isFinite(minutes) ? minutes : 0}
           onChange={(e) => setM(e.target.value)}
           disabled={disabled}
-          aria-label="Minutes"
           className={baseInput}
         />
-        <p className="mt-1 text-center text-[10px] uppercase tracking-widest text-muted-foreground">
+        <label
+          htmlFor={`${id}-m`}
+          className="mt-1 block text-center text-[10px] uppercase tracking-widest text-muted-foreground"
+        >
           Minutes
-        </p>
+        </label>
       </div>
     </div>
   );

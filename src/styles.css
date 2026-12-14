@@ -84,7 +84,7 @@
   --secondary-foreground: oklch(0.97 0.005 250);
 
   --muted: oklch(0.24 0.022 265);
-  --muted-foreground: oklch(0.7 0.025 260);
+  --muted-foreground: oklch(0.73 0.022 260);
 
   --accent: oklch(0.68 0.19 295); /* electric violet accent */
   --accent-foreground: oklch(0.98 0.005 250);
@@ -137,17 +137,17 @@
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.18 0.02 265);
 
-  --primary: oklch(0.62 0.16 165);
+  --primary: oklch(0.46 0.14 165);
   --primary-foreground: oklch(0.99 0.003 250);
-  --primary-glow: oklch(0.7 0.16 170);
+  --primary-glow: oklch(0.54 0.14 170);
 
   --secondary: oklch(0.94 0.01 250);
   --secondary-foreground: oklch(0.18 0.02 265);
 
   --muted: oklch(0.95 0.01 250);
-  --muted-foreground: oklch(0.45 0.02 260);
+  --muted-foreground: oklch(0.42 0.02 260);
 
-  --accent: oklch(0.55 0.2 295);
+  --accent: oklch(0.48 0.2 295);
   --accent-foreground: oklch(0.99 0.003 250);
 
   --destructive: oklch(0.6 0.22 25);
@@ -236,6 +236,16 @@
 
   ::selection {
     background: oklch(0.74 0.17 165 / 35%);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 }
 

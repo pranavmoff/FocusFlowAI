@@ -3,8 +3,15 @@ import { useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
 import { getCalendarMonth, getDaySummary } from "@/lib/calendar.functions";
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { formatLongDate } from "@/lib/format";
 import { getBrowserTimeZone } from "@/lib/date-utils";
 
@@ -85,14 +92,24 @@ function CalendarPage() {
           <h1 className="font-display text-3xl font-semibold">My Calendar</h1>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => shift(-1)} className="rounded-full border border-border p-2">
-            <ChevronLeft className="h-4 w-4" />
+          <button
+            type="button"
+            onClick={() => shift(-1)}
+            aria-label="Previous month"
+            className="rounded-full border border-border p-2 transition hover:bg-surface"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </button>
           <p className="min-w-[10ch] text-center font-display text-lg">
             {new Date(year, month, 1).toLocaleString("default", { month: "long", year: "numeric" })}
           </p>
-          <button onClick={() => shift(1)} className="rounded-full border border-border p-2">
-            <ChevronRight className="h-4 w-4" />
+          <button
+            type="button"
+            onClick={() => shift(1)}
+            aria-label="Next month"
+            className="rounded-full border border-border p-2 transition hover:bg-surface"
+          >
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -138,12 +155,19 @@ function CalendarPage() {
               return (
                 <button
                   key={i}
+                  type="button"
                   onClick={() => setSelected(cell.date)}
+                  aria-label={`${formatLongDate(cell.date)}${
+                    has
+                      ? `, FocusFlow Score ${d.score}, ${d.activities} activities`
+                      : ", no entries logged"
+                  }`}
                   className={`relative aspect-square rounded-xl border p-1.5 text-left transition hover:scale-[1.02] ${bandColor(d?.score_band)}`}
                 >
                   <p className="text-xs font-medium">{cell.n}</p>
                   {d?.emotion_color && (
                     <span
+                      aria-hidden="true"
                       className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full"
                       style={{ background: d.emotion_color }}
                     />
@@ -177,70 +201,63 @@ function CalendarPage() {
         </div>
       </div>
 
-      {selected && (
-        <div
-          className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4"
-          onClick={() => setSelected(null)}
-        >
-          <div
-            className="relative w-full max-w-lg space-y-3 rounded-3xl bg-surface p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              onClick={() => setSelected(null)}
-              className="absolute right-3 top-3 rounded-full bg-surface/60 p-1"
-            >
-              <X className="h-4 w-4" />
-            </button>
+      <Dialog open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto rounded-3xl">
+          <DialogHeader>
             <p className="text-xs uppercase tracking-widest text-muted-foreground">Daily summary</p>
-            <h3 className="font-display text-xl">{formatLongDate(selected)}</h3>
-            {dayQ.isLoading ? (
-              <p className="text-sm text-muted-foreground">Loading…</p>
-            ) : (
-              dayQ.data && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-3">
-                    <Stat label="FocusFlow Score" value={String(dayQ.data.score)} />
-                    <Stat label="Emotion" value={dayQ.data.dominant_emotion ?? "—"} />
-                    <Stat label="Activities" value={String(dayQ.data.activities.length)} />
-                    <Stat label="Habits" value={String(dayQ.data.habits.length)} />
-                    <Stat label="Tasks done" value={String(dayQ.data.tasks.length)} />
-                    <Stat label="Emotions" value={String(dayQ.data.emotions.length)} />
-                  </div>
-                  {dayQ.data.activities.length > 0 && (
-                    <Section title="Activities">
-                      {dayQ.data.activities.map((a: any) => (
-                        <Row
-                          key={a.id}
-                          left={`${a.name}${a.sub_activity ? " · " + a.sub_activity : ""}`}
-                          right={`${Math.round(((a.duration_minutes ?? 0) / 60) * 10) / 10}h`}
-                        />
-                      ))}
-                    </Section>
-                  )}
-                  {dayQ.data.habits.length > 0 && (
-                    <Section title="Habits">
-                      {dayQ.data.habits.map((h: any) => (
-                        <Row key={h.id} left={h.name} right={h.category} />
-                      ))}
-                    </Section>
-                  )}
-                  {dayQ.data.tasks.length > 0 && (
-                    <Section title="Tasks">
-                      {dayQ.data.tasks.map((t: any) => (
-                        <Row key={t.id} left={t.title} right={t.priority} />
-                      ))}
-                    </Section>
-                  )}
-                  <div className="rounded-2xl bg-gradient-primary/10 p-3 text-sm">
-                    ✨ {dayQ.data.reflection}
-                  </div>
+            <DialogTitle className="font-display text-xl">
+              {selected ? formatLongDate(selected) : ""}
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              Detailed activity, habit, task, and emotional summary for the selected date.
+            </DialogDescription>
+          </DialogHeader>
+          {dayQ.isLoading ? (
+            <p className="text-sm text-muted-foreground">Loading…</p>
+          ) : (
+            dayQ.data && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <Stat label="FocusFlow Score" value={String(dayQ.data.score)} />
+                  <Stat label="Emotion" value={dayQ.data.dominant_emotion ?? "—"} />
+                  <Stat label="Activities" value={String(dayQ.data.activities.length)} />
+                  <Stat label="Habits" value={String(dayQ.data.habits.length)} />
+                  <Stat label="Tasks done" value={String(dayQ.data.tasks.length)} />
+                  <Stat label="Emotions" value={String(dayQ.data.emotions.length)} />
                 </div>
-              )
-            )}
-          </div>
-        </div>
-      )}
+                {dayQ.data.activities.length > 0 && (
+                  <Section title="Activities">
+                    {dayQ.data.activities.map((a: any) => (
+                      <Row
+                        key={a.id}
+                        left={`${a.name}${a.sub_activity ? " · " + a.sub_activity : ""}`}
+                        right={`${Math.round(((a.duration_minutes ?? 0) / 60) * 10) / 10}h`}
+                      />
+                    ))}
+                  </Section>
+                )}
+                {dayQ.data.habits.length > 0 && (
+                  <Section title="Habits">
+                    {dayQ.data.habits.map((h: any) => (
+                      <Row key={h.id} left={h.name} right={h.category} />
+                    ))}
+                  </Section>
+                )}
+                {dayQ.data.tasks.length > 0 && (
+                  <Section title="Tasks">
+                    {dayQ.data.tasks.map((t: any) => (
+                      <Row key={t.id} left={t.title} right={t.priority} />
+                    ))}
+                  </Section>
+                )}
+                <div className="rounded-2xl bg-gradient-primary/10 p-3 text-sm">
+                  ✨ {dayQ.data.reflection}
+                </div>
+              </div>
+            )
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
