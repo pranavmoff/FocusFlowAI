@@ -9,9 +9,10 @@ import {
   decryptEmotionNote,
   deleteEmotionEntry,
 } from "@/lib/emotions.functions";
-import { Loader2, Lock, Trash2, X } from "lucide-react";
+import { Loader2, Lock, Trash2, X, Heart } from "lucide-react";
 import { toast } from "sonner";
 import { formatDateTime } from "@/lib/format";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 
 export const Route = createFileRoute("/_authenticated/emotions")({
   head: () => ({ meta: [{ title: "Emotions | FocusFlow AI" }] }),
@@ -117,22 +118,24 @@ function EmotionsPage() {
   const [reading, setReading] = useState<{ id: string; emotion: string; note: string } | null>(
     null,
   );
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   async function refresh() {
     await qc.invalidateQueries();
   }
 
   async function save() {
-    if (!active) return;
+    if (!active || saving) return;
     setSaving(true);
     try {
       await addFn({ data: { emotion: active.key, note: note.trim() } });
-      toast.success("Saved");
+      toast.success("Emotion reflection saved");
       setActive(null);
       setNote("");
       await refresh();
-    } catch (e: any) {
-      toast.error(e?.message ?? "Failed");
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Failed to save reflection");
     } finally {
       setSaving(false);
     }
@@ -142,16 +145,25 @@ function EmotionsPage() {
     try {
       const r = await decryptFn({ data: { id } });
       setReading({ id, emotion, note: r.note });
-    } catch (e: any) {
-      toast.error("Could not open");
+    } catch {
+      toast.error("Could not open encrypted note");
     }
   }
 
-  async function remove(id: string) {
-    if (!confirm("Delete this entry?")) return;
-    await delFn({ data: { id } });
-    setReading(null);
-    await refresh();
+  async function confirmRemove() {
+    if (!pendingDeleteId || deleting) return;
+    setDeleting(true);
+    try {
+      await delFn({ data: { id: pendingDeleteId } });
+      toast.success("Reflection deleted");
+      if (reading?.id === pendingDeleteId) setReading(null);
+      setPendingDeleteId(null);
+      await refresh();
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Could not delete reflection");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   const a = analytics.data;
@@ -200,7 +212,13 @@ function EmotionsPage() {
         <div className="mt-3 space-y-2">
           {list.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
           {!list.isLoading && (list.data?.items.length ?? 0) === 0 && (
-            <p className="text-sm text-muted-foreground">No entries yet.</p>
+            <div className="glass rounded-2xl p-6 text-center text-sm text-muted-foreground">
+              <Heart className="mx-auto h-6 w-6 text-primary" />
+              <p className="mt-2 font-medium text-foreground">No emotional check-ins yet</p>
+              <p className="mt-1 text-xs">
+                Tap any emotion card above to capture how you&apos;re feeling right now.
+              </p>
+            </div>
           )}
           {(list.data?.items ?? []).slice(0, 20).map((e: any) => {
             const meta = EMOTIONS.find((m) => m.key === e.emotion);
@@ -226,7 +244,9 @@ function EmotionsPage() {
                     </button>
                   )}
                   <button
-                    onClick={() => remove(e.id)}
+                    type="button"
+                    onClick={() => setPendingDeleteId(e.id)}
+                    aria-label={`Delete ${e.emotion} entry`}
                     className="text-muted-foreground hover:text-destructive"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -326,7 +346,9 @@ function EmotionsPage() {
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4">
           <div className="relative w-full max-w-md rounded-3xl bg-surface p-6 shadow-2xl">
             <button
+              type="button"
               onClick={() => setReading(null)}
+              aria-label="Close note"
               className="absolute right-3 top-3 rounded-full bg-surface/60 p-1"
             >
               <X className="h-4 w-4" />
@@ -339,6 +361,16 @@ function EmotionsPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteId)}
+        onOpenChange={(isOpen) => !isOpen && setPendingDeleteId(null)}
+        title="Delete emotional reflection?"
+        description="This permanently removes this mood entry and any encrypted journal note attached to it."
+        confirmLabel="Delete entry"
+        busy={deleting}
+        onConfirm={confirmRemove}
+      />
     </div>
   );
 }

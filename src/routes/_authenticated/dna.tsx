@@ -1,11 +1,12 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { Dna, Sparkles, TrendingUp, Download, Brain } from "lucide-react";
+import { Dna, Sparkles, TrendingUp, Download, Brain, Lock } from "lucide-react";
+import { ChartReportSkeleton } from "@/components/PageSkeletons";
 import { generateDna, getDna } from "@/lib/dna.functions";
 import {
   ResponsiveContainer,
@@ -41,6 +42,12 @@ function DnaPage() {
   const sufficient = sufficiency?.sufficient ?? false;
   const daysActive = sufficiency?.daysActive ?? 0;
   const requiredDays = sufficiency?.requiredDays ?? 7;
+  const remainingDays = Math.max(0, requiredDays - daysActive);
+  const progressPct = Math.min(100, Math.round((daysActive / Math.max(1, requiredDays)) * 100));
+
+  if (q.isPending) {
+    return <ChartReportSkeleton />;
+  }
 
   const radarData = dna
     ? Object.entries(dna.breakdown ?? {}).map(([k, v]) => ({
@@ -85,20 +92,56 @@ function DnaPage() {
       </header>
 
       {!sufficient && (
-        <Card className="glass">
-          <CardContent className="p-8 text-center">
-            <Dna className="mx-auto h-10 w-10 text-primary" />
-            <p className="mt-2 font-display text-lg">No Productivity DNA Available Yet</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              We need at least {formatCount(requiredDays, "active day")} of productivity data before
-              generating your Productivity DNA.
-            </p>
-            <p className="mt-4 text-xs uppercase tracking-widest text-muted-foreground">
-              Current progress
-            </p>
-            <p className="font-display text-3xl text-gradient">
-              {daysActive} / {requiredDays} {pluralize(requiredDays, "Day")} Collected
-            </p>
+        <Card className="glass border-primary/20">
+          <CardContent className="space-y-5 p-8">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-surface-strong text-primary">
+                  <Lock className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="font-display text-xl font-semibold">
+                    Productivity DNA unlocks at {formatCount(requiredDays, "active day")}
+                  </h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Log {formatCount(remainingDays, "more day")} of tracked activities to unlock
+                    your 5-axis Productivity DNA radar, primary focus archetype, and historical DNA
+                    trend tracking.
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/log"
+                className="shrink-0 self-start rounded-full bg-gradient-primary px-5 py-2 text-xs font-medium text-primary-foreground shadow-glow"
+              >
+                Log activity
+              </Link>
+            </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="uppercase tracking-widest text-muted-foreground">
+                  Collection progress
+                </span>
+                <span className="font-medium tabular-nums">
+                  {daysActive} / {requiredDays} {pluralize(requiredDays, "Day")} Collected
+                </span>
+              </div>
+              <Progress value={progressPct} />
+            </div>
+            <div className="grid gap-3 border-t border-border/60 pt-4 text-xs text-muted-foreground sm:grid-cols-3">
+              <div>
+                <p className="font-medium text-foreground">Archetype classification</p>
+                <p>Deep Learner, Focused Builder, or Balanced Strategist profile.</p>
+              </div>
+              <div>
+                <p className="font-medium text-foreground">5-axis radar</p>
+                <p>Deep Work, Learning, Consistency, Balance & Vitality.</p>
+              </div>
+              <div>
+                <p className="font-medium text-foreground">Shareable PNG card</p>
+                <p>Export your verified Productivity DNA card anytime.</p>
+              </div>
+            </div>
           </CardContent>
         </Card>
       )}

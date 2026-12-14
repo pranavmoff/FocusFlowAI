@@ -32,7 +32,9 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { downloadElementAsPdf, reportFilename } from "@/lib/downloads";
+import { getBrowserTimeZone } from "@/lib/date-utils";
 import { formatCount, formatDuration } from "@/lib/format";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/_authenticated/insights")({
   head: () => ({ meta: [{ title: "Reports | FocusFlow AI" }] }),
@@ -57,9 +59,10 @@ function ReportsPage() {
   const gen = useServerFn(generateReport);
   const [period, setPeriod] = useState<Period>("weekly");
   const reportRef = useRef<HTMLDivElement>(null);
+  const tz = getBrowserTimeZone();
   const q = useQuery({
-    queryKey: ["report", period],
-    queryFn: () => gen({ data: { period } }),
+    queryKey: ["report", period, tz],
+    queryFn: () => gen({ data: { period, timezone: tz } }),
     staleTime: 60_000,
   });
 
@@ -85,7 +88,18 @@ function ReportsPage() {
             </Button>
           )}
           <button
-            onClick={() => q.refetch()}
+            type="button"
+            onClick={() => {
+              q.refetch()
+                .then((res) => {
+                  if (res.error) {
+                    toast.error("Couldn't regenerate report. Please try again.");
+                  } else {
+                    toast.success(`Regenerated ${period} report`);
+                  }
+                })
+                .catch(() => toast.error("Couldn't regenerate report. Please try again."));
+            }}
             disabled={q.isFetching}
             className="inline-flex items-center gap-2 rounded-full bg-gradient-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-glow disabled:opacity-50"
           >

@@ -5,6 +5,12 @@ import { generateText, Output } from "ai";
 import { getAiModel, aiTimeoutSignal } from "./ai-provider.server";
 import type { Category, ActivityRow } from "./scoring";
 import { computeMetrics, derivePersona } from "./scoring";
+import { getLocalDateInZone, shiftDateString } from "./date-utils";
+import {
+  fetchAllActivitiesInRange,
+  fetchAllHabitCompletions,
+  resolveUserTimeZone,
+} from "./query-helpers.server";
 import {
   DAILY_MAX_MINUTES,
   DEFAULT_ACTIVITY_PAGE_SIZE,
@@ -550,38 +556,55 @@ export const deleteActivity = createServerFn({ method: "POST" })
 /** Dashboard data: last 30 days + computed metrics. */
 export const getDashboardData = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const since = new Date();
-    since.setDate(since.getDate() - 30);
-    const { data, error } = await context.supabase
-      .from("activities")
-      .select("name,category,score,duration_minutes,activity_date,created_at")
-      .gte("activity_date", since.toISOString().slice(0, 10))
-      .order("activity_date", { ascending: true });
-    if (error) throw new Error(error.message);
-    const rows = (data ?? []) as ActivityRow[];
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        timezone: z.string().max(80).optional(),
+      })
+      .optional()
+      .default({})
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const tz = await resolveUserTimeZone(context.supabase, context.userId, data.timezone);
+    const todayStr = getLocalDateInZone(tz);
+    const since30Str = shiftDateString(todayStr, -29);
+    const since7Str = shiftDateString(todayStr, -6);
 
-    const last7 = new Set<string>();
-    for (let i = 0; i < 7; i++) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      last7.add(d.toISOString().slice(0, 10));
-    }
-    const week = rows.filter((r) => last7.has(r.activity_date));
-    const metrics = computeMetrics(week, 7);
+    const [rows, habitCompletions] = await Promise.all([
+      fetchAllActivitiesInRange<ActivityRow & { created_at?: string }>(
+        context.supabase,
+        context.userId,
+        since30Str,
+        todayStr,
+        "name,category,score,duration_minutes,activity_date,created_at",
+      ),
+      fetchAllHabitCompletions(context.supabase, context.userId, since7Str, todayStr),
+    ]);
+
+    const week = rows.filter((r) => r.activity_date >= since7Str && r.activity_date <= todayStr);
+    const metrics = computeMetrics(week, 7, habitCompletions.length);
     const persona = derivePersona(metrics);
 
     let streak = 0;
     {
-      const productiveDays = new Set(rows.filter((r) => r.score >= 5).map((r) => r.activity_date));
-      const d = new Date();
-      while (productiveDays.has(d.toISOString().slice(0, 10))) {
+      const prodMinutesByDate = new Map<string, number>();
+      for (const r of rows) {
+        if (r.score >= 5) {
+          prodMinutesByDate.set(
+            r.activity_date,
+            (prodMinutesByDate.get(r.activity_date) ?? 0) + r.duration_minutes,
+          );
+        }
+      }
+      let cursor = todayStr;
+      while ((prodMinutesByDate.get(cursor) ?? 0) > 0) {
         streak++;
-        d.setDate(d.getDate() - 1);
+        cursor = shiftDateString(cursor, -1);
       }
     }
 
-    return { rows, metrics, persona, streak };
+    return { rows, metrics, persona, streak, todayStr };
   });
 
 const RecentActivitiesSchema = z

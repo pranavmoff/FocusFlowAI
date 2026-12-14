@@ -1,10 +1,12 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
 import { getCalendarMonth, getDaySummary } from "@/lib/calendar.functions";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { formatLongDate } from "@/lib/format";
+import { getBrowserTimeZone } from "@/lib/date-utils";
 
 export const Route = createFileRoute("/_authenticated/calendar")({
   head: () => ({ meta: [{ title: "My Calendar | FocusFlow AI" }] }),
@@ -27,13 +29,14 @@ function CalendarPage() {
   const monthFn = useServerFn(getCalendarMonth);
   const dayFn = useServerFn(getDaySummary);
 
+  const tz = getBrowserTimeZone();
   const monthQ = useQuery({
-    queryKey: ["calendar", year, month],
-    queryFn: () => monthFn({ data: { year, month } }),
+    queryKey: ["calendar", year, month, tz],
+    queryFn: () => monthFn({ data: { year, month, timezone: tz } }),
   });
   const dayQ = useQuery({
-    queryKey: ["calendar-day", selected],
-    queryFn: () => dayFn({ data: { date: selected! } }),
+    queryKey: ["calendar-day", selected, tz],
+    queryFn: () => dayFn({ data: { date: selected!, timezone: tz } }),
     enabled: !!selected,
   });
 
@@ -95,43 +98,71 @@ function CalendarPage() {
       </div>
 
       <div className="glass rounded-3xl p-4">
+        {!monthQ.isLoading && monthQ.data?.days.length === 0 && (
+          <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-border/60 bg-surface/50 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <CalendarIcon className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-medium text-foreground">No entries in this month yet</p>
+                <p className="text-xs text-muted-foreground">
+                  Days light up with color-coded FocusFlow Score bands once you log an activity,
+                  habit check-in, or task.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/log"
+              className="shrink-0 self-start rounded-full bg-gradient-primary px-4 py-1.5 text-xs font-medium text-primary-foreground shadow-glow sm:self-center"
+            >
+              Log activity
+            </Link>
+          </div>
+        )}
         <div className="mb-2 grid grid-cols-7 text-center text-[10px] uppercase tracking-widest text-muted-foreground">
           {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
             <div key={d}>{d}</div>
           ))}
         </div>
-        <div className="grid grid-cols-7 gap-1.5">
-          {grid.map((cell, i) => {
-            if (!cell.date) return <div key={i} />;
-            const d = daysMap.get(cell.date);
-            const has = !!d;
-            return (
-              <button
-                key={i}
-                onClick={() => setSelected(cell.date)}
-                className={`relative aspect-square rounded-xl border p-1.5 text-left transition hover:scale-[1.02] ${bandColor(d?.score_band)}`}
-              >
-                <p className="text-xs font-medium">{cell.n}</p>
-                {d?.emotion_color && (
-                  <span
-                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full"
-                    style={{ background: d.emotion_color }}
-                  />
-                )}
-                {has && (
-                  <div className="absolute bottom-1.5 left-1.5 right-1.5 space-y-0.5">
-                    <p className="text-[10px] font-medium tabular-nums">{d.score}</p>
-                    <div className="flex gap-1 text-[8px] text-muted-foreground">
-                      {d.activities > 0 && <span>•{d.activities}a</span>}
-                      {d.habits_completed > 0 && <span>•{d.habits_completed}h</span>}
-                      {d.tasks_completed > 0 && <span>•{d.tasks_completed}t</span>}
+        {monthQ.isLoading ? (
+          <div className="grid grid-cols-7 gap-1.5" aria-busy="true" aria-label="Loading calendar">
+            {Array.from({ length: 35 }).map((_, i) => (
+              <Skeleton key={i} className="aspect-square rounded-xl" />
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-7 gap-1.5">
+            {grid.map((cell, i) => {
+              if (!cell.date) return <div key={i} />;
+              const d = daysMap.get(cell.date);
+              const has = !!d;
+              return (
+                <button
+                  key={i}
+                  onClick={() => setSelected(cell.date)}
+                  className={`relative aspect-square rounded-xl border p-1.5 text-left transition hover:scale-[1.02] ${bandColor(d?.score_band)}`}
+                >
+                  <p className="text-xs font-medium">{cell.n}</p>
+                  {d?.emotion_color && (
+                    <span
+                      className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full"
+                      style={{ background: d.emotion_color }}
+                    />
+                  )}
+                  {has && (
+                    <div className="absolute bottom-1.5 left-1.5 right-1.5 space-y-0.5">
+                      <p className="text-[10px] font-medium tabular-nums">{d.score}</p>
+                      <div className="flex gap-1 text-[8px] text-muted-foreground">
+                        {d.activities > 0 && <span>•{d.activities}a</span>}
+                        {d.habits_completed > 0 && <span>•{d.habits_completed}h</span>}
+                        {d.tasks_completed > 0 && <span>•{d.tasks_completed}t</span>}
+                      </div>
                     </div>
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="mt-4 flex flex-wrap gap-3 text-[10px] text-muted-foreground">
           <span className="inline-flex items-center gap-1">
             <span className="h-3 w-3 rounded bg-emerald-500/40" /> High (≥70)

@@ -3,7 +3,13 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { getAiModel, aiTimeoutSignal } from "./ai-provider.server";
-import { computeMetrics, type ActivityRow } from "./scoring";
+import { computeMetrics, countValidActiveDays, type ActivityRow } from "./scoring";
+import { getRollingPeriodRange } from "./date-utils";
+import {
+  fetchAllActivitiesInRange,
+  fetchAllHabitCompletions,
+  resolveUserTimeZone,
+} from "./query-helpers.server";
 
 const sb = (s: any) => s as any;
 
@@ -40,20 +46,25 @@ function deriveProfile(
   return "Creative Explorer";
 }
 
-function activeDayCount(rows: Pick<ActivityRow, "activity_date">[]) {
-  return new Set(rows.map((r) => r.activity_date)).size;
+function activeDayCount(rows: Pick<ActivityRow, "activity_date" | "duration_minutes">[]) {
+  return countValidActiveDays(rows);
 }
 
 export const generateDna = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const since = new Date();
-    since.setDate(since.getDate() - 30);
-    const { data } = await sb(context.supabase)
-      .from("activities")
-      .select("name,category,score,duration_minutes,activity_date,created_at")
-      .gte("activity_date", since.toISOString().slice(0, 10));
-    const rows = (data ?? []) as Array<ActivityRow & { created_at: string }>;
+    const tz = await resolveUserTimeZone(context.supabase, context.userId);
+    const { startStr, endStr } = getRollingPeriodRange("month", tz);
+    const [rows, habitCompletions] = await Promise.all([
+      fetchAllActivitiesInRange<ActivityRow & { created_at: string }>(
+        context.supabase,
+        context.userId,
+        startStr,
+        endStr,
+        "name,category,score,duration_minutes,activity_date,created_at",
+      ),
+      fetchAllHabitCompletions(context.supabase, context.userId, startStr, endStr),
+    ]);
 
     const daysActive = activeDayCount(rows);
     if (daysActive < DNA_MIN_ACTIVE_DAYS) {
@@ -64,7 +75,7 @@ export const generateDna = createServerFn({ method: "POST" })
       };
     }
 
-    const m = computeMetrics(rows, 30);
+    const m = computeMetrics(rows, 30, habitCompletions.length);
 
     // peak hour
     const hourBuckets = new Array(24).fill(0);
@@ -183,13 +194,12 @@ Return:
 export const getDna = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const since = new Date();
-    since.setDate(since.getDate() - 30);
-    const { data: activityRows } = await sb(context.supabase)
-      .from("activities")
-      .select("activity_date")
-      .gte("activity_date", since.toISOString().slice(0, 10));
-    const daysActive = activeDayCount((activityRows ?? []) as Array<{ activity_date: string }>);
+    const tz = await resolveUserTimeZone(context.supabase, context.userId);
+    const { startStr, endStr } = getRollingPeriodRange("month", tz);
+    const activityRows = await fetchAllActivitiesInRange<
+      Pick<ActivityRow, "activity_date" | "duration_minutes">
+    >(context.supabase, context.userId, startStr, endStr, "activity_date,duration_minutes");
+    const daysActive = activeDayCount(activityRows);
 
     const { data: dna } = await sb(context.supabase)
       .from("productivity_dna")

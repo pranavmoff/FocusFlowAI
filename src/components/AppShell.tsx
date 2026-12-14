@@ -27,28 +27,48 @@ import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "@/hooks/use-theme";
 
-const NAV = [
-  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/log", label: "Log activity", icon: PenLine },
-  { to: "/habits", label: "Habits", icon: Repeat },
-  { to: "/emotions", label: "Emotions", icon: Heart },
-  { to: "/tasks", label: "Tasks", icon: ListChecks },
-  { to: "/calendar", label: "My Calendar", icon: CalendarDays },
-  { to: "/dna", label: "DNA", icon: Dna },
-  { to: "/story", label: "Life Story", icon: BookOpen },
-  { to: "/wrapped", label: "Wrapped", icon: Gift },
-  { to: "/timeline", label: "Growth Timeline", icon: GitBranch },
-  { to: "/simulator", label: "AI Simulator", icon: FlaskConical },
-  { to: "/insights", label: "Reports", icon: Sparkles },
-  { to: "/coach", label: "AI Coach", icon: MessageSquare },
-  { to: "/goals", label: "Goals", icon: Target },
-  { to: "/settings", label: "My Profile", icon: User },
+const NAV_GROUPS = [
+  {
+    title: null,
+    items: [
+      { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+      { to: "/calendar", label: "My Calendar", icon: CalendarDays },
+    ],
+  },
+  {
+    title: "Track",
+    items: [
+      { to: "/log", label: "Log", icon: PenLine },
+      { to: "/habits", label: "Habits", icon: Repeat },
+      { to: "/emotions", label: "Emotions", icon: Heart },
+      { to: "/tasks", label: "Tasks", icon: ListChecks },
+    ],
+  },
+  {
+    title: "Insights",
+    items: [
+      { to: "/dna", label: "DNA", icon: Dna },
+      { to: "/story", label: "Story", icon: BookOpen },
+      { to: "/wrapped", label: "Wrapped", icon: Gift },
+      { to: "/timeline", label: "Timeline", icon: GitBranch },
+      { to: "/simulator", label: "Simulator", icon: FlaskConical },
+      { to: "/insights", label: "Reports", icon: Sparkles },
+    ],
+  },
+  {
+    title: "Plan",
+    items: [
+      { to: "/coach", label: "Coach", icon: MessageSquare },
+      { to: "/goals", label: "Goals", icon: Target },
+    ],
+  },
 ] as const;
 
 function ThemeToggle({ className = "" }: { className?: string }) {
   const { theme, toggle } = useTheme();
   return (
     <button
+      type="button"
       onClick={toggle}
       aria-label="Toggle theme"
       title={theme === "dark" ? "Switch to light" : "Switch to dark"}
@@ -68,34 +88,66 @@ function NavList({
   onNavigate?: () => void;
   signOut: () => void;
 }) {
+  const profileActive = pathname === "/settings";
   return (
-    <>
-      <nav className="flex flex-col gap-1">
-        {NAV.map(({ to, label, icon: Icon }) => {
-          const active = pathname === to;
-          return (
-            <Link
-              key={to}
-              to={to}
-              onClick={onNavigate}
-              className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition ${active ? "bg-gradient-primary text-primary-foreground shadow-glow" : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"}`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span className="flex-1 truncate">{label}</span>
-            </Link>
-          );
-        })}
+    <div className="flex h-full flex-col justify-between">
+      <nav aria-label="Application navigation" className="space-y-4">
+        {NAV_GROUPS.map((group, idx) => (
+          <div key={group.title ?? `overview-${idx}`} className="space-y-1">
+            {group.title && (
+              <p className="px-3 pb-0.5 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/80">
+                {group.title}
+              </p>
+            )}
+            {group.items.map(({ to, label, icon: Icon }) => {
+              const active = pathname === to;
+              return (
+                <Link
+                  key={to}
+                  to={to}
+                  onClick={onNavigate}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition ${
+                    active
+                      ? "bg-gradient-primary font-medium text-primary-foreground shadow-glow"
+                      : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="flex-1 truncate">{label}</span>
+                </Link>
+              );
+            })}
+          </div>
+        ))}
       </nav>
-      <div className="mt-3 flex items-center gap-2 pt-2">
-        <ThemeToggle />
-        <button
-          onClick={signOut}
-          className="flex flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+
+      <div className="mt-4 space-y-2 border-t border-border/50 pt-3">
+        <Link
+          to="/settings"
+          onClick={onNavigate}
+          aria-current={profileActive ? "page" : undefined}
+          className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition ${
+            profileActive
+              ? "bg-gradient-primary font-medium text-primary-foreground shadow-glow"
+              : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+          }`}
         >
-          <LogOut className="h-4 w-4" /> Sign out
-        </button>
+          <User className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="flex-1 truncate">Settings &amp; Profile</span>
+        </Link>
+        <div className="flex items-center gap-2">
+          <ThemeToggle />
+          <button
+            type="button"
+            onClick={signOut}
+            className="flex flex-1 items-center gap-3 rounded-xl px-3 py-2 text-sm text-muted-foreground transition hover:bg-sidebar-accent hover:text-foreground"
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" /> Sign out
+          </button>
+        </div>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -129,11 +181,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-screen md:grid md:grid-cols-[260px_minmax(0,1fr)]">
       {/* Desktop sidebar */}
-      <aside className="hidden border-r border-border/60 bg-sidebar/60 backdrop-blur md:block md:sticky md:top-0 md:h-screen">
+      <aside className="hidden border-r border-border/60 bg-sidebar/60 backdrop-blur md:sticky md:top-0 md:block md:h-screen">
         <div className="flex h-full flex-col">
           <Link to="/dashboard" className="m-4 mb-2 flex items-center gap-2 px-2 py-2">
             <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-primary shadow-glow">
-              <Brain className="h-5 w-5 text-primary-foreground" />
+              <Brain className="h-5 w-5 text-primary-foreground" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <p className="truncate font-display text-base font-semibold leading-tight">
@@ -152,6 +204,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-40 flex items-center justify-between border-b border-border/60 bg-background/80 px-4 py-3 backdrop-blur md:hidden">
         <div className="flex min-w-0 items-center gap-2">
           <button
+            type="button"
             onClick={() => setDrawerOpen(true)}
             aria-label="Open menu"
             aria-expanded={drawerOpen}
@@ -161,7 +214,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </button>
           <Link to="/dashboard" className="flex min-w-0 items-center gap-2">
             <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gradient-primary">
-              <Brain className="h-4 w-4 text-primary-foreground" />
+              <Brain className="h-4 w-4 text-primary-foreground" aria-hidden="true" />
             </div>
             <span className="truncate font-display font-semibold">FocusFlow</span>
           </Link>
@@ -193,7 +246,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               className="flex min-w-0 items-center gap-2"
             >
               <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-primary shadow-glow">
-                <Brain className="h-5 w-5 text-primary-foreground" />
+                <Brain className="h-5 w-5 text-primary-foreground" aria-hidden="true" />
               </div>
               <div className="min-w-0">
                 <p className="truncate font-display text-base font-semibold leading-tight">
@@ -203,6 +256,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
             </Link>
             <button
+              type="button"
               onClick={() => setDrawerOpen(false)}
               aria-label="Close menu"
               className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-border/60 text-muted-foreground hover:text-foreground"
@@ -223,7 +277,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         </aside>
       </div>
 
-      <main className="min-w-0 px-4 py-6 md:px-10 md:py-10">{children}</main>
+      <main
+        key={pathname}
+        className="min-w-0 px-4 py-6 motion-safe:animate-fade-up md:px-10 md:py-10"
+      >
+        {children}
+      </main>
     </div>
   );
 }

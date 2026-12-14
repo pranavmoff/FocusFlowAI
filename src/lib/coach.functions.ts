@@ -3,7 +3,13 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import { generateText, streamText } from "ai";
 import { getAiModel, aiTimeoutSignal } from "./ai-provider.server";
-import { computeMetrics, derivePersona, type ActivityRow } from "./scoring";
+import { computeMetrics, countValidActiveDays, derivePersona, type ActivityRow } from "./scoring";
+import { getLocalDateInZone, shiftDateString } from "./date-utils";
+import {
+  fetchAllActivitiesInRange,
+  fetchAllHabitCompletions,
+  resolveUserTimeZone,
+} from "./query-helpers.server";
 
 const MessageSchema = z.object({
   role: z.enum(["user", "assistant"]),
@@ -12,38 +18,39 @@ const MessageSchema = z.object({
 
 const CoachInputSchema = z.object({
   messages: z.array(MessageSchema).min(1).max(20),
+  timezone: z.string().max(80).optional(),
 });
 
-async function buildCoachSystemPrompt(supabase: any, userId: string): Promise<string> {
-  const since = new Date();
-  since.setDate(since.getDate() - 30);
+async function buildCoachSystemPrompt(
+  supabase: any,
+  userId: string,
+  requestedTimeZone?: string,
+): Promise<string> {
+  const tz = await resolveUserTimeZone(supabase, userId, requestedTimeZone);
+  const todayStr = getLocalDateInZone(tz);
+  const since30Str = shiftDateString(todayStr, -29);
+  const since7Str = shiftDateString(todayStr, -6);
 
-  const [activitiesRes, profileRes] = await Promise.all([
-    supabase
-      .from("activities")
-      .select("name,category,score,duration_minutes,activity_date")
-      .gte("activity_date", since.toISOString().slice(0, 10)),
+  const [rows, habitCompletions, profileRes] = await Promise.all([
+    fetchAllActivitiesInRange<ActivityRow>(supabase, userId, since30Str, todayStr),
+    fetchAllHabitCompletions(supabase, userId, since7Str, todayStr),
     supabase.from("profiles").select("full_name").eq("id", userId).maybeSingle(),
   ]);
 
-  const rows = (activitiesRes.data ?? []) as ActivityRow[];
   const userName = profileRes.data?.full_name?.trim() || null;
 
-  const last7Set = new Set<string>();
-  for (let i = 0; i < 7; i++) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    last7Set.add(d.toISOString().slice(0, 10));
-  }
-  const week = rows.filter((r) => last7Set.has(r.activity_date));
-  const m = computeMetrics(week, 7);
+  const week = rows.filter((r) => r.activity_date >= since7Str && r.activity_date <= todayStr);
+  const m = computeMetrics(week, 7, habitCompletions.length);
   const persona = derivePersona(m);
+  const activeDays7 = countValidActiveDays(week);
+  const activeDays30 = countValidActiveDays(rows);
 
   const byCat = new Map<string, number>();
   for (const r of week) byCat.set(r.category, (byCat.get(r.category) ?? 0) + r.duration_minutes);
   const catSummary = Array.from(byCat.entries())
+    .filter(([, mins]) => mins > 0)
     .sort((a, b) => b[1] - a[1])
-    .map(([k, v]) => `${k}: ${Math.round((v / 60) * 10) / 10}h`)
+    .map(([k, v]) => `${k}: ${Math.round((v / 60) * 10) / 10}h (${v}m)`)
     .join(", ");
 
   const topDistractions = week
@@ -54,30 +61,34 @@ async function buildCoachSystemPrompt(supabase: any, userId: string): Promise<st
     }, {});
   const distractList =
     Object.entries(topDistractions)
+      .filter(([, mins]) => mins > 0)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
       .map(([k, v]) => `${k} (${v}m)`)
       .join(", ") || "none significant";
 
   return `You are FocusFlow Coach, the AI productivity coach inside FocusFlow AI.
-Be concrete, direct, and warm.${userName ? ` You are coaching ${userName}.` : ""} Reference the user's actual numbers. Never give generic motivational quotes.
-If they ask "why was X low", point to actual data. Keep responses under 180 words. Use clean Markdown (short paragraphs, bullet points, bold metrics).
+Be concrete, direct, and warm.${userName ? ` You are coaching ${userName}.` : ""} Reference ONLY the verified user numbers below. Never invent statistics, never contradict the displayed scores, and never give generic motivational quotes.
+If the user asks why a score is high or low, explain using the exact component scores and weights (40% Productivity, 30% Consistency, 20% Focus, 10% Wellness, minus 15% of Distraction score, plus up to +10 Habit check-in bonus).
+Keep responses under 180 words. Use clean Markdown (short paragraphs, bullet points, bold metrics).
 Style rules: Never use em-dashes. Use commas, periods, or colons instead.
 
-User's last 7 days:
+Verified user metrics (7-day window ${since7Str} to ${todayStr}, timezone ${tz}):
 - FocusFlow Score: ${m.focusFlowScore}/100
-- Productivity ${m.productivity}, Consistency ${m.consistency}, Focus ${m.focus}, Wellness ${m.wellness}
+- Sub-scores: Productivity ${m.productivity}/100, Consistency ${m.consistency}/100 (${m.daysWithProductive}/7 productive days), Focus ${m.focus}/100, Wellness ${m.wellness}/100, Distraction ${m.distraction}/100 (-${Math.round(m.distraction * 0.15)} pts penalty), Habit Bonus +${m.habitBonus}/10 (${habitCompletions.length} check-ins)
+- Active days: ${activeDays7}/7 in last 7 days; ${activeDays30}/30 in last 30 days
+- Total tracked: ${Math.round((m.totalMin / 60) * 10) / 10}h (${m.totalMin}m)
 - Time by category: ${catSummary || "no data yet"}
-- Learning: ${Math.round((m.learningMin / 60) * 10) / 10}h, Deep work: ${Math.round((m.deepWorkMin / 60) * 10) / 10}h
+- Learning: ${Math.round((m.learningMin / 60) * 10) / 10}h, Deep work: ${Math.round((m.deepWorkMin / 60) * 10) / 10}h, Fitness: ${Math.round((m.fitnessMin / 60) * 10) / 10}h, Wellness: ${Math.round((m.wellnessMin / 60) * 10) / 10}h
 - Top distractions: ${distractList}
-- Persona: ${persona.name}, ${persona.reason}`;
+- Persona: ${persona.name} (${persona.reason})`;
 }
 
 export const coachChat = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => CoachInputSchema.parse(d))
   .handler(async ({ data, context }) => {
-    const system = await buildCoachSystemPrompt(context.supabase, context.userId);
+    const system = await buildCoachSystemPrompt(context.supabase, context.userId, data.timezone);
     try {
       const { text } = await generateText({
         model: getAiModel(),
@@ -96,7 +107,7 @@ export const coachChatStream = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => CoachInputSchema.parse(d))
   .handler(async ({ data, context }) => {
-    const system = await buildCoachSystemPrompt(context.supabase, context.userId);
+    const system = await buildCoachSystemPrompt(context.supabase, context.userId, data.timezone);
     let model;
     try {
       model = getAiModel();

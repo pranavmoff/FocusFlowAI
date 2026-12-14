@@ -1,6 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
+import { getLocalDateInZone, shiftDateString } from "./date-utils";
+import { computeHabitStats, detectNewHabitMilestone } from "./habit-streaks";
+import { fetchAllHabitCompletions, resolveUserTimeZone } from "./query-helpers.server";
 
 export const listHabitCatalog = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -25,99 +28,111 @@ export const listHabitCatalog = createServerFn({ method: "GET" })
 
 export const listMyHabits = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const today = new Date().toISOString().slice(0, 10);
-    const since = new Date();
-    since.setDate(since.getDate() - 60);
-    const sinceStr = since.toISOString().slice(0, 10);
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        timezone: z.string().max(80).optional(),
+        asOfDate: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional(),
+      })
+      .optional()
+      .default({})
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const tz = await resolveUserTimeZone(context.supabase, context.userId, data.timezone);
+    const todayStr = getLocalDateInZone(tz);
+    const viewDate = data.asOfDate && data.asOfDate <= todayStr ? data.asOfDate : todayStr;
 
-    const [habitsRes, completionsRes] = await Promise.all([
+    const [habitsRes, allCompletions] = await Promise.all([
       (context.supabase as any)
         .from("user_habits")
         .select(
           "id,name,category,icon,description,frequency,start_date,end_date,archived,created_at",
         )
+        .eq("user_id", context.userId)
         .eq("archived", false)
         .order("created_at", { ascending: true }),
-      (context.supabase as any)
-        .from("habit_completions")
-        .select("user_habit_id,completion_date")
-        .gte("completion_date", sinceStr),
+      // Fetch complete completion history (never truncated to 60 days)
+      fetchAllHabitCompletions(context.supabase, context.userId),
     ]);
     if (habitsRes.error) throw new Error(habitsRes.error.message);
-    if (completionsRes.error) throw new Error(completionsRes.error.message);
 
     const completionsByHabit = new Map<string, Set<string>>();
-    for (const c of completionsRes.data ?? []) {
-      if (!completionsByHabit.has(c.user_habit_id))
+    for (const c of allCompletions) {
+      if (c.completion_date > todayStr) continue;
+      if (!completionsByHabit.has(c.user_habit_id)) {
         completionsByHabit.set(c.user_habit_id, new Set());
+      }
       completionsByHabit.get(c.user_habit_id)!.add(c.completion_date);
     }
 
-    function streak(set: Set<string>): number {
-      let s = 0;
-      const d = new Date();
-      while (set.has(d.toISOString().slice(0, 10))) {
-        s++;
-        d.setDate(d.getDate() - 1);
-        if (s > 365) break;
-      }
-      return s;
-    }
-    function longest(set: Set<string>): number {
-      const dates: string[] = Array.from(set).sort();
-      let best = 0,
-        cur = 0;
-      let prev: string | null = null;
-      for (const d of dates) {
-        if (prev !== null) {
-          const prevDate: Date = new Date(prev);
-          prevDate.setDate(prevDate.getDate() + 1);
-          if (prevDate.toISOString().slice(0, 10) === d) cur++;
-          else cur = 1;
-        } else cur = 1;
-        if (cur > best) best = cur;
-        prev = d;
-      }
-      return best;
-    }
+    let weeklyCompleted = 0;
+    let weeklyScheduled = 0;
+    let monthlyCompleted = 0;
+    let monthlyScheduled = 0;
+    let todayCompleted = 0;
+    let todayScheduled = 0;
 
     const items = (habitsRes.data ?? []).map((h: any) => {
       const set = completionsByHabit.get(h.id) ?? new Set<string>();
-      const last30 = new Set<string>();
-      for (let i = 0; i < 30; i++) {
-        const d = new Date();
-        d.setDate(d.getDate() - i);
-        last30.add(d.toISOString().slice(0, 10));
-      }
-      const completed30 = Array.from(set).filter((d) => last30.has(d)).length;
+      const stats = computeHabitStats(h, set, todayStr, viewDate);
+
+      weeklyCompleted += stats.weekly_completed;
+      weeklyScheduled += stats.weekly_scheduled;
+      monthlyCompleted += stats.monthly_completed;
+      monthlyScheduled += stats.monthly_scheduled;
+      if (stats.completed_on_date) todayCompleted++;
+      const slotForView = stats.weekly_calendar.find((s) => s.date === viewDate);
+      if (slotForView?.scheduled) todayScheduled++;
+
       return {
         ...h,
-        completed_today: set.has(today),
-        current_streak: streak(set),
-        longest_streak: longest(set),
-        completion_rate_30d: Math.round((completed30 / 30) * 100),
-        completion_dates: Array.from(set),
+        completed_today: stats.completed_on_date,
+        current_streak: stats.current_streak,
+        longest_streak: stats.longest_streak,
+        completion_rate_30d: stats.completion_rate_30d,
+        weekly_completed: stats.weekly_completed,
+        weekly_scheduled: stats.weekly_scheduled,
+        weekly_rate: stats.weekly_rate,
+        monthly_completed: stats.monthly_completed,
+        monthly_scheduled: stats.monthly_scheduled,
+        monthly_rate: stats.monthly_rate,
+        weekly_calendar: stats.weekly_calendar,
+        milestones_achieved: stats.milestones_achieved,
+        completion_dates: Array.from(set).sort(),
       };
     });
 
-    const todayCompleted = items.filter((i: any) => i.completed_today).length;
-    const last7 = new Set<string>();
-    for (let i = 0; i < 7; i++) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      last7.add(d.toISOString().slice(0, 10));
-    }
-    const week = (completionsRes.data ?? []).filter((c: any) =>
-      last7.has(c.completion_date),
-    ).length;
-    const month = (completionsRes.data ?? []).filter((c: any) => {
-      const d = new Date(c.completion_date);
-      const now = new Date();
-      return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-    }).length;
+    const weeklyRate =
+      weeklyScheduled > 0
+        ? Math.min(100, Math.round((weeklyCompleted / weeklyScheduled) * 100))
+        : 0;
+    const monthlyRate =
+      monthlyScheduled > 0
+        ? Math.min(100, Math.round((monthlyCompleted / monthlyScheduled) * 100))
+        : 0;
+    const dailyRate =
+      todayScheduled > 0 ? Math.min(100, Math.round((todayCompleted / todayScheduled) * 100)) : 0;
 
-    return { items, scores: { daily: todayCompleted, weekly: week, monthly: month } };
+    return {
+      todayStr,
+      viewDate,
+      items,
+      scores: {
+        daily: todayCompleted,
+        dailyScheduled: todayScheduled,
+        dailyRate,
+        weekly: weeklyCompleted,
+        weeklyScheduled,
+        weeklyRate,
+        monthly: monthlyCompleted,
+        monthlyScheduled,
+        monthlyRate,
+      },
+    };
   });
 
 export const addHabit = createServerFn({ method: "POST" })
@@ -130,13 +145,16 @@ export const addHabit = createServerFn({ method: "POST" })
         category: z.string().trim().min(1).max(40),
         icon: z.string().trim().max(40).optional().nullable(),
         description: z.string().trim().max(280).optional().nullable(),
-        frequency: z.string().trim().max(20).optional().default("daily"),
+        frequency: z.enum(["daily", "weekdays", "weekends", "weekly"]).optional().default("daily"),
         start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         end_date: z
           .string()
           .regex(/^\d{4}-\d{2}-\d{2}$/)
           .nullable()
           .optional(),
+      })
+      .refine((v) => !v.end_date || v.end_date >= v.start_date, {
+        message: "End date cannot be before start date.",
       })
       .parse(d),
   )
@@ -167,32 +185,102 @@ export const toggleHabitCompletion = createServerFn({ method: "POST" })
       .object({
         user_habit_id: z.string().uuid(),
         completion_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        timezone: z.string().max(80).optional(),
+        mode: z.enum(["toggle", "check", "uncheck"]).optional().default("toggle"),
       })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
+    const tz = await resolveUserTimeZone(context.supabase, context.userId, data.timezone);
+    const todayStr = getLocalDateInZone(tz);
+
+    if (data.completion_date > todayStr) {
+      throw new Error("Cannot check in for a future date.");
+    }
+
+    const { data: habit, error: hErr } = await (context.supabase as any)
+      .from("user_habits")
+      .select("id,name,frequency,start_date,end_date")
+      .eq("id", data.user_habit_id)
+      .eq("user_id", context.userId)
+      .maybeSingle();
+    if (hErr) throw new Error(hErr.message);
+    if (!habit) throw new Error("Habit not found.");
+
+    if (data.completion_date < habit.start_date) {
+      throw new Error("Cannot check in before the habit's start date.");
+    }
+    if (habit.end_date && data.completion_date > habit.end_date) {
+      throw new Error("Cannot check in after the habit's end date.");
+    }
+
+    const prevCompletions = await fetchAllHabitCompletions(context.supabase, context.userId);
+    const prevSet = new Set(
+      prevCompletions
+        .filter((c) => c.user_habit_id === habit.id && c.completion_date <= todayStr)
+        .map((c) => c.completion_date),
+    );
+    const prevStats = computeHabitStats(habit, prevSet, todayStr, todayStr);
+
     const { data: existing } = await (context.supabase as any)
       .from("habit_completions")
       .select("id")
       .eq("user_habit_id", data.user_habit_id)
+      .eq("user_id", context.userId)
       .eq("completion_date", data.completion_date)
       .maybeSingle();
+
+    let completed = false;
+    let duplicateBlocked = false;
+
     if (existing) {
-      const { error } = await (context.supabase as any)
-        .from("habit_completions")
-        .delete()
-        .eq("id", existing.id);
-      if (error) throw new Error(error.message);
-      return { completed: false };
-    } else {
+      if (data.mode === "check") {
+        completed = true;
+        duplicateBlocked = true;
+      } else {
+        const { error } = await (context.supabase as any)
+          .from("habit_completions")
+          .delete()
+          .eq("id", existing.id)
+          .eq("user_id", context.userId);
+        if (error) throw new Error(error.message);
+        completed = false;
+        prevSet.delete(data.completion_date);
+      }
+    } else if (data.mode !== "uncheck") {
       const { error } = await (context.supabase as any).from("habit_completions").insert({
         user_id: context.userId,
         user_habit_id: data.user_habit_id,
         completion_date: data.completion_date,
       });
-      if (error) throw new Error(error.message);
-      return { completed: true };
+      if (error) {
+        if (error.code === "23505") {
+          completed = true;
+          duplicateBlocked = true;
+        } else {
+          throw new Error(error.message);
+        }
+      } else {
+        completed = true;
+        prevSet.add(data.completion_date);
+      }
     }
+
+    const nextStats = computeHabitStats(habit, prevSet, todayStr, todayStr);
+    const milestoneReached = completed
+      ? detectNewHabitMilestone(prevStats.current_streak, nextStats.current_streak)
+      : null;
+
+    // Also evaluate streak as of a day prior to confirm non-zero baseline
+    const priorDate = shiftDateString(data.completion_date, 0);
+    return {
+      completed,
+      duplicateBlocked,
+      completion_date: priorDate,
+      current_streak: nextStats.current_streak,
+      longest_streak: nextStats.longest_streak,
+      milestoneReached,
+    };
   });
 
 export const deleteHabit = createServerFn({ method: "POST" })
@@ -202,7 +290,8 @@ export const deleteHabit = createServerFn({ method: "POST" })
     const { error } = await (context.supabase as any)
       .from("user_habits")
       .delete()
-      .eq("id", data.id);
+      .eq("id", data.id)
+      .eq("user_id", context.userId);
     if (error) throw new Error(error.message);
     return { ok: true };
   });

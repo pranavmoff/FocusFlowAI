@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -30,6 +30,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  AlertCircle,
+  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -56,6 +58,8 @@ function TasksPage() {
   const [estMinutes, setEstMinutes] = useState(0);
   const [subs, setSubs] = useState<string[]>([""]);
   const [creating, setCreating] = useState(false);
+  const [formErrors, setFormErrors] = useState<{ title?: string; est?: string }>({});
+  const titleInputRef = useRef<HTMLInputElement>(null);
 
   const [showCompleted, setShowCompleted] = useState(true);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
@@ -73,13 +77,21 @@ function TasksPage() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (creating) return;
+    const est = totalMinutes(estHours, estMinutes);
+    const nextErrs: { title?: string; est?: string } = {};
     if (!title.trim()) {
-      toast.error("Enter a task title.");
+      nextErrs.title = "Enter a task title.";
+    }
+    if (est > 1440) {
+      nextErrs.est = "Estimated time cannot exceed 24 hours.";
+    }
+    setFormErrors(nextErrs);
+
+    if (nextErrs.title) {
+      titleInputRef.current?.focus();
       return;
     }
-    const est = totalMinutes(estHours, estMinutes);
-    if (est > 1440) {
-      toast.error("Estimated time cannot exceed 24 hours.");
+    if (nextErrs.est) {
       return;
     }
     setCreating(true);
@@ -103,6 +115,7 @@ function TasksPage() {
       setPriority("medium");
       setEstHours(0);
       setEstMinutes(0);
+      setFormErrors({});
       await refresh();
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Failed to create task");
@@ -278,24 +291,45 @@ function TasksPage() {
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4">
           <form
             onSubmit={submit}
+            noValidate
             className="relative w-full max-w-lg space-y-3 rounded-3xl bg-surface p-6 shadow-2xl"
           >
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                setOpen(false);
+                setFormErrors({});
+              }}
               aria-label="Close new task modal"
               className="absolute right-3 top-3 rounded-full bg-surface/60 p-1"
             >
               <X className="h-4 w-4" />
             </button>
             <h3 className="font-display text-lg">New task</h3>
-            <input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Task title"
-              maxLength={200}
-              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-            />
+            <div>
+              <input
+                ref={titleInputRef}
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (formErrors.title) setFormErrors((f) => ({ ...f, title: undefined }));
+                }}
+                placeholder="Task title"
+                aria-label="Task title"
+                aria-invalid={Boolean(formErrors.title)}
+                aria-describedby={formErrors.title ? "task-title-err" : undefined}
+                maxLength={200}
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary aria-[invalid=true]:border-destructive"
+              />
+              {formErrors.title && (
+                <p
+                  id="task-title-err"
+                  className="mt-1 flex items-center gap-1 text-xs text-destructive"
+                >
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {formErrors.title}
+                </p>
+              )}
+            </div>
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -330,8 +364,14 @@ function TasksPage() {
                 onChange={({ hours: h, minutes: m }) => {
                   setEstHours(h);
                   setEstMinutes(m);
+                  if (formErrors.est) setFormErrors((f) => ({ ...f, est: undefined }));
                 }}
               />
+              {formErrors.est && (
+                <p className="mt-1 flex items-center gap-1 text-xs text-destructive">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {formErrors.est}
+                </p>
+              )}
             </div>
             <div className="space-y-2">
               <p className="text-xs uppercase tracking-widest text-muted-foreground">Subtasks</p>
@@ -371,8 +411,9 @@ function TasksPage() {
             <button
               type="submit"
               disabled={creating}
-              className="w-full rounded-full bg-gradient-primary py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-primary py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
             >
+              {creating && <Loader2 className="h-4 w-4 animate-spin" />}
               {creating ? "Creating…" : "Create"}
             </button>
           </form>

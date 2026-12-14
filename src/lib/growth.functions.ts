@@ -1,166 +1,54 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
-import { computeMetrics, derivePersona, type ActivityRow } from "./scoring";
+import { computeMetrics, countValidActiveDays, derivePersona, type ActivityRow } from "./scoring";
+import { getLocalDateInZone, getRollingPeriodRange, shiftDateString } from "./date-utils";
+import {
+  fetchAllActivitiesInRange,
+  fetchAllHabitCompletions,
+  resolveUserTimeZone,
+} from "./query-helpers.server";
+import {
+  computeWrappedSummary,
+  SIMULATOR_MIN_ACTIVE_DAYS,
+  WRAPPED_MIN_ACTIVE_DAYS,
+  WRAPPED_PERIODS,
+} from "./wrapped";
+import { activityMatchesGoal } from "./goals.functions";
+import { buildTimelineEvents } from "./timeline";
+import { generateText, Output } from "ai";
+import { getAiModel, aiTimeoutSignal } from "./ai-provider.server";
+
+export { SIMULATOR_MIN_ACTIVE_DAYS, WRAPPED_MIN_ACTIVE_DAYS };
 
 const sb = (s: any) => s as any;
 
-const WRAPPED_PERIODS = ["month", "quarter", "year"] as const;
-type WrappedPeriod = (typeof WRAPPED_PERIODS)[number];
-
-function rangeFor(period: WrappedPeriod) {
-  const end = new Date();
-  const start = new Date();
-  if (period === "month") start.setDate(end.getDate() - 29);
-  else if (period === "quarter") start.setDate(end.getDate() - 89);
-  else start.setDate(end.getDate() - 364);
-  return {
-    startStr: start.toISOString().slice(0, 10),
-    endStr: end.toISOString().slice(0, 10),
-    start,
-    end,
-  };
-}
-
-function minOf(rows: ActivityRow[], pred: (r: ActivityRow) => boolean) {
-  return rows.filter(pred).reduce((a, r) => a + r.duration_minutes, 0);
-}
-
-function longestStreak(rows: ActivityRow[]): number {
-  const days = new Set(rows.filter((r) => r.score >= 5).map((r) => r.activity_date));
-  if (days.size === 0) return 0;
-  const sorted = Array.from(days).sort();
-  let best = 1,
-    cur = 1;
-  for (let i = 1; i < sorted.length; i++) {
-    const prev = new Date(sorted[i - 1]);
-    const next = new Date(sorted[i]);
-    const diff = Math.round((next.getTime() - prev.getTime()) / 86400000);
-    if (diff === 1) {
-      cur++;
-      best = Math.max(best, cur);
-    } else cur = 1;
-  }
-  return best;
-}
-
-export const WRAPPED_MIN_ACTIVE_DAYS = 30;
-export const SIMULATOR_MIN_ACTIVE_DAYS = 21;
-
-function activeDays(rows: { activity_date: string }[]) {
-  return new Set(rows.map((r) => r.activity_date)).size;
-}
-
 export const getWrapped = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ period: z.enum(WRAPPED_PERIODS) }).parse(d))
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        period: z.enum(WRAPPED_PERIODS),
+        timezone: z.string().max(80).optional(),
+      })
+      .parse(d),
+  )
   .handler(async ({ data, context }) => {
-    const { startStr, endStr, start, end } = rangeFor(data.period);
-    const { data: raw } = await sb(context.supabase)
-      .from("activities")
-      .select("name,category,score,duration_minutes,activity_date")
-      .gte("activity_date", startStr)
-      .lte("activity_date", endStr);
-    const rows = (raw ?? []) as ActivityRow[];
+    const tz = await resolveUserTimeZone(context.supabase, context.userId, data.timezone);
+    const { startStr, endStr, totalDays } = getRollingPeriodRange(data.period, tz);
+    const [rows, habitCompletions] = await Promise.all([
+      fetchAllActivitiesInRange<ActivityRow>(context.supabase, context.userId, startStr, endStr),
+      fetchAllHabitCompletions(context.supabase, context.userId, startStr, endStr),
+    ]);
 
-    const days = activeDays(rows);
-    if (days < WRAPPED_MIN_ACTIVE_DAYS) {
-      return {
-        insufficient: true as const,
-        daysActive: days,
-        requiredDays: WRAPPED_MIN_ACTIVE_DAYS,
-        period: data.period,
-        range: { start: startStr, end: endStr },
-      };
-    }
-
-    const learningMin = minOf(
-      rows,
-      (r) => r.category === "learning" || (r.category === "work" && r.score >= 5),
-    );
-    const fitnessMin = minOf(rows, (r) => r.category === "fitness");
-    const wellnessMin = minOf(rows, (r) => r.category === "wellness");
-    const entertainmentMin = minOf(rows, (r) => r.category === "entertainment");
-
-    // Best day
-    const byDay = new Map<string, number>();
-    for (const r of rows) {
-      if (r.score >= 5)
-        byDay.set(
-          r.activity_date,
-          (byDay.get(r.activity_date) ?? 0) + r.duration_minutes * (r.score / 10),
-        );
-    }
-    let bestDay: { date: string | null; score: number } = { date: null, score: 0 };
-    for (const [d, s] of byDay.entries())
-      if (s > bestDay.score) bestDay = { date: d, score: Math.round(s) };
-
-    // Best month (only meaningful for quarter/year)
-    const byMonth = new Map<string, number>();
-    for (const r of rows) {
-      const k = r.activity_date.slice(0, 7);
-      byMonth.set(k, (byMonth.get(k) ?? 0) + (r.score > 0 ? r.duration_minutes : 0));
-    }
-    let bestMonth: { month: string | null; minutes: number } = { month: null, minutes: 0 };
-    for (const [m, v] of byMonth.entries())
-      if (v > bestMonth.minutes) bestMonth = { month: m, minutes: v };
-
-    const metrics = computeMetrics(
-      rows.slice(-7 * 30),
-      Math.min(30, Math.max(7, (rows.length / 5) | 0)),
-    );
-    const persona = derivePersona(metrics);
-
-    // Growth: compare first half vs second half
-    const mid = new Date(start.getTime() + (end.getTime() - start.getTime()) / 2);
-    const midStr = mid.toISOString().slice(0, 10);
-    const firstHalf = rows.filter((r) => r.activity_date < midStr);
-    const secondHalf = rows.filter((r) => r.activity_date >= midStr);
-    const firstMetrics = computeMetrics(
-      firstHalf,
-      Math.max(7, ((mid.getTime() - start.getTime()) / 86400000) | 0),
-    );
-    const secondMetrics = computeMetrics(
-      secondHalf,
-      Math.max(7, ((end.getTime() - mid.getTime()) / 86400000) | 0),
-    );
-
-    const totalProductiveHours = +(
-      rows.filter((r) => r.score >= 3).reduce((a, r) => a + r.duration_minutes, 0) / 60
-    ).toFixed(1);
-
-    return {
+    return computeWrappedSummary({
       period: data.period,
-      range: { start: startStr, end: endStr },
-      totals: {
-        entries: rows.length,
-        totalProductiveHours,
-        learningHours: +(learningMin / 60).toFixed(1),
-        fitnessHours: +(fitnessMin / 60).toFixed(1),
-        wellnessHours: +(wellnessMin / 60).toFixed(1),
-        entertainmentHours: +(entertainmentMin / 60).toFixed(1),
-      },
-      longestStreak: longestStreak(rows),
-      highestScore: metrics.focusFlowScore,
-      bestDay,
-      bestMonth: bestMonth.month
-        ? {
-            label: new Date(bestMonth.month + "-01").toLocaleString(undefined, {
-              month: "long",
-              year: "numeric",
-            }),
-            hours: +(bestMonth.minutes / 60).toFixed(1),
-          }
-        : null,
-      persona: persona.name,
-      growth: {
-        scoreFrom: firstMetrics.focusFlowScore,
-        scoreTo: secondMetrics.focusFlowScore,
-        scoreDelta: secondMetrics.focusFlowScore - firstMetrics.focusFlowScore,
-        consistencyFrom: firstMetrics.consistency,
-        consistencyTo: secondMetrics.consistency,
-      },
-    };
+      startStr,
+      endStr,
+      totalDays,
+      rows,
+      habitCompletions,
+    });
   });
 
 const SimSchema = z.object({
@@ -168,18 +56,25 @@ const SimSchema = z.object({
   fitnessDeltaMinPerDay: z.number().min(-240).max(240).default(0),
   entertainmentDeltaMinPerDay: z.number().min(-240).max(240).default(0),
   wellnessDeltaMinPerDay: z.number().min(-240).max(240).default(0),
+  timezone: z.string().max(80).optional(),
 });
 
 export const getSimulatorStatus = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const since = new Date();
-    since.setDate(since.getDate() - 30);
-    const { data: raw } = await sb(context.supabase)
-      .from("activities")
-      .select("activity_date")
-      .gte("activity_date", since.toISOString().slice(0, 10));
-    const daysActive = activeDays((raw ?? []) as Array<{ activity_date: string }>);
+  .inputValidator((d: unknown) =>
+    z
+      .object({ timezone: z.string().max(80).optional() })
+      .optional()
+      .default({})
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const tz = await resolveUserTimeZone(context.supabase, context.userId, data.timezone);
+    const { startStr, endStr } = getRollingPeriodRange("month", tz);
+    const rows = await fetchAllActivitiesInRange<
+      Pick<ActivityRow, "activity_date" | "duration_minutes">
+    >(context.supabase, context.userId, startStr, endStr, "activity_date,duration_minutes");
+    const daysActive = countValidActiveDays(rows);
     return {
       daysActive,
       requiredDays: SIMULATOR_MIN_ACTIVE_DAYS,
@@ -191,15 +86,14 @@ export const simulateScenario = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => SimSchema.parse(d))
   .handler(async ({ data, context }) => {
-    const since = new Date();
-    since.setDate(since.getDate() - 30);
-    const { data: raw } = await sb(context.supabase)
-      .from("activities")
-      .select("name,category,score,duration_minutes,activity_date")
-      .gte("activity_date", since.toISOString().slice(0, 10));
-    const rows = (raw ?? []) as ActivityRow[];
+    const tz = await resolveUserTimeZone(context.supabase, context.userId, data.timezone);
+    const { startStr, endStr } = getRollingPeriodRange("month", tz);
+    const [rows, habitCompletions] = await Promise.all([
+      fetchAllActivitiesInRange<ActivityRow>(context.supabase, context.userId, startStr, endStr),
+      fetchAllHabitCompletions(context.supabase, context.userId, startStr, endStr),
+    ]);
 
-    const days = activeDays(rows);
+    const days = countValidActiveDays(rows);
     if (days < SIMULATOR_MIN_ACTIVE_DAYS) {
       return {
         insufficient: true as const,
@@ -208,15 +102,12 @@ export const simulateScenario = createServerFn({ method: "POST" })
       };
     }
 
-    const current = computeMetrics(rows, 30);
+    const current = computeMetrics(rows, 30, habitCompletions.length);
 
     // Project: synthesize 7 extra days worth of deltas, recompute
-    const today = new Date();
     const synth: ActivityRow[] = [...rows];
     for (let i = 0; i < 7; i++) {
-      const d = new Date(today);
-      d.setDate(d.getDate() - i);
-      const ds = d.toISOString().slice(0, 10);
+      const ds = shiftDateString(endStr, -i);
       const push = (
         mins: number,
         category: ActivityRow["category"],
@@ -229,11 +120,9 @@ export const simulateScenario = createServerFn({ method: "POST" })
       push(Math.max(0, data.learningDeltaMinPerDay), "learning", 8, "Simulated learning");
       push(Math.max(0, data.fitnessDeltaMinPerDay), "fitness", 7, "Simulated fitness");
       push(Math.max(0, data.wellnessDeltaMinPerDay), "wellness", 6, "Simulated wellness");
-      // Entertainment delta: negative = reducing distraction
       const entMin = data.entertainmentDeltaMinPerDay;
       if (entMin > 0) push(entMin, "entertainment", -3, "Simulated entertainment");
       else if (entMin < 0) {
-        // Remove up to |entMin| of entertainment from that day
         let toRemove = Math.abs(entMin);
         for (let j = 0; j < synth.length && toRemove > 0; j++) {
           const r = synth[j];
@@ -245,7 +134,7 @@ export const simulateScenario = createServerFn({ method: "POST" })
         }
       }
     }
-    const projected = computeMetrics(synth, 30);
+    const projected = computeMetrics(synth, 30, habitCompletions.length);
     const projectedPersona = derivePersona(projected);
 
     const extraLearningHoursPerMonth = +(
@@ -279,15 +168,14 @@ export const simulateScenario = createServerFn({ method: "POST" })
 export const getTimeline = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    // Look back 6 months
-    const since = new Date();
-    since.setMonth(since.getMonth() - 6);
-    const { data: raw } = await sb(context.supabase)
-      .from("activities")
-      .select("name,category,score,duration_minutes,activity_date")
-      .gte("activity_date", since.toISOString().slice(0, 10))
-      .order("activity_date", { ascending: true });
-    const rows = (raw ?? []) as ActivityRow[];
+    const todayStr = getLocalDateInZone("UTC");
+    const sinceStr = shiftDateString(todayStr, -180);
+    const rows = await fetchAllActivitiesInRange<ActivityRow>(
+      context.supabase,
+      context.userId,
+      sinceStr,
+      todayStr,
+    );
 
     const months = new Map<string, ActivityRow[]>();
     for (const r of rows) {
@@ -328,7 +216,11 @@ export const getTimeline = createServerFn({ method: "GET" })
 
       entries.push({
         month: k,
-        label: new Date(k + "-01").toLocaleString(undefined, { month: "long", year: "numeric" }),
+        label: new Date(`${k}-01T12:00:00Z`).toLocaleString("en-US", {
+          month: "long",
+          year: "numeric",
+          timeZone: "UTC",
+        }),
         persona: persona.name,
         score: m.focusFlowScore,
         consistency: m.consistency,
@@ -341,4 +233,124 @@ export const getTimeline = createServerFn({ method: "GET" })
     }
 
     return { entries };
+  });
+
+const TimelineSummarySchema = z.object({
+  headline: z.string().min(6).max(120),
+  summary: z.string().min(20).max(400),
+});
+
+export const getEvolutionTimeline = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        timezone: z.string().max(80).optional(),
+        refreshAi: z.boolean().optional().default(false),
+      })
+      .optional()
+      .default({})
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const tz = await resolveUserTimeZone(context.supabase, context.userId, data.timezone);
+    const todayStr = getLocalDateInZone(tz);
+    const sinceStr = shiftDateString(todayStr, -365);
+
+    const [activities, habitCompletions, goalsRes, habitsRes, emotionsRes] = await Promise.all([
+      fetchAllActivitiesInRange<ActivityRow>(context.supabase, context.userId, sinceStr, todayStr),
+      fetchAllHabitCompletions(context.supabase, context.userId, sinceStr, todayStr),
+      sb(context.supabase)
+        .from("goals")
+        .select("id,title,activity_name,target_minutes,period,created_at")
+        .eq("user_id", context.userId),
+      sb(context.supabase)
+        .from("user_habits")
+        .select("id,name,frequency,start_date")
+        .eq("user_id", context.userId),
+      sb(context.supabase)
+        .from("emotion_entries")
+        .select("id,emotion,created_at")
+        .eq("user_id", context.userId)
+        .gte("created_at", `${sinceStr}T00:00:00.000Z`),
+    ]);
+
+    const emotions = (
+      (emotionsRes.data ?? []) as Array<{ id: string; emotion: string; created_at: string }>
+    ).map((e) => ({
+      id: e.id,
+      emotion: e.emotion,
+      date: getLocalDateInZone(tz, new Date(e.created_at)),
+    }));
+
+    const events = buildTimelineEvents({
+      activities,
+      goals: (goalsRes.data ?? []) as any[],
+      habits: (habitsRes.data ?? []) as any[],
+      habitCompletions,
+      emotions,
+      matchesGoal: activityMatchesGoal,
+    });
+
+    const sourceHash = `tl_${events.length}_${activities.length}_${habitCompletions.length}_${emotions.length}`;
+    let aiSummary: z.infer<typeof TimelineSummarySchema> | null = null;
+
+    if (events.length >= 2) {
+      const { data: cached } = await sb(context.supabase)
+        .from("ai_insights")
+        .select("content")
+        .eq("user_id", context.userId)
+        .eq("period", `timeline:${sourceHash}`)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!data.refreshAi && cached?.content) {
+        const parsed = TimelineSummarySchema.safeParse(cached.content);
+        if (parsed.success) aiSummary = parsed.data;
+      }
+
+      if (!aiSummary) {
+        try {
+          const eventList = events
+            .slice(0, 15)
+            .map((e) => `${e.date} [${e.category}]: ${e.title} (${e.metricLabel})`)
+            .join("\n");
+          const { experimental_output } = await generateText({
+            model: getAiModel(),
+            abortSignal: aiTimeoutSignal(),
+            experimental_output: Output.object({ schema: TimelineSummarySchema }),
+            prompt: `Summarize the user's chronological growth timeline based strictly on these verified events:
+${eventList}
+
+Rules: Never invent dates, metrics, or milestones. Never use em-dashes.`,
+          });
+          const parsed = TimelineSummarySchema.safeParse(experimental_output);
+          if (parsed.success) {
+            aiSummary = parsed.data;
+            await sb(context.supabase)
+              .from("ai_insights")
+              .insert({
+                user_id: context.userId,
+                period: `timeline:${sourceHash}`,
+                content: aiSummary,
+              });
+          }
+        } catch (e) {
+          console.error("[timeline] ai summary failed", e);
+        }
+      }
+    }
+
+    return {
+      events,
+      aiSummary,
+      counts: {
+        total: events.length,
+        activities: activities.length,
+        goals: (goalsRes.data ?? []).length,
+        habits: (habitsRes.data ?? []).length,
+        emotions: emotions.length,
+      },
+    };
   });

@@ -1,10 +1,12 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ChartReportSkeleton } from "@/components/PageSkeletons";
 import {
   Download,
   Image as ImageIcon,
@@ -15,10 +17,12 @@ import {
   TrendingUp,
   Calendar,
   Trophy,
+  Lock,
 } from "lucide-react";
 import { getWrapped } from "@/lib/growth.functions";
 import { downloadElementAsPng, downloadElementAsPdf, cardFilename } from "@/lib/downloads";
 import { formatCount, formatLongDate, pluralize } from "@/lib/format";
+import { getBrowserTimeZone } from "@/lib/date-utils";
 
 export const Route = createFileRoute("/_authenticated/wrapped")({
   head: () => ({ meta: [{ title: "FocusFlow Wrapped | FocusFlow AI" }] }),
@@ -32,7 +36,10 @@ function WrappedPage() {
   const fn = useServerFn(getWrapped);
   const cardRef = useRef<HTMLDivElement>(null);
 
-  const q = useMutation({ mutationFn: (p: Period) => fn({ data: { period: p } }) });
+  const tz = getBrowserTimeZone();
+  const q = useMutation({
+    mutationFn: (p: Period) => fn({ data: { period: p, timezone: tz } }),
+  });
 
   // Trigger first load
   if (q.isIdle) q.mutate(period);
@@ -61,25 +68,52 @@ function WrappedPage() {
         </Tabs>
       </header>
 
-      {q.isPending && <p className="text-sm text-muted-foreground">Generating your Wrapped…</p>}
+      {q.isPending && <ChartReportSkeleton />}
       {q.error && <p className="text-sm text-destructive">Couldn't load Wrapped.</p>}
 
       {data && "insufficient" in data && data.insufficient && (
-        <Card className="glass">
-          <CardContent className="p-8 text-center">
-            <Gift className="mx-auto h-10 w-10 text-primary" />
-            <p className="mt-2 font-display text-lg">No Wrapped available yet</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              We need at least {formatCount(data.requiredDays, "active day")} of activity before
-              generating your Wrapped.
-            </p>
-            <p className="mt-4 text-xs uppercase tracking-widest text-muted-foreground">
-              Current progress
-            </p>
-            <p className="font-display text-3xl text-gradient">
-              {data.daysActive} / {data.requiredDays} {pluralize(data.requiredDays, "Day", "Days")}{" "}
-              Collected
-            </p>
+        <Card className="glass border-primary/20">
+          <CardContent className="space-y-5 p-8">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-surface-strong text-primary">
+                  <Lock className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="font-display text-xl font-semibold">
+                    FocusFlow Wrapped unlocks at {formatCount(data.requiredDays, "active day")}
+                  </h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Log {formatCount(Math.max(0, data.requiredDays - data.daysActive), "more day")}{" "}
+                    in this window to unlock your personalized Wrapped summary, best focus day, and
+                    shareable PNG/PDF exports.
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/log"
+                className="shrink-0 self-start rounded-full bg-gradient-primary px-5 py-2 text-xs font-medium text-primary-foreground shadow-glow"
+              >
+                Log activity
+              </Link>
+            </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="uppercase tracking-widest text-muted-foreground">
+                  Collection progress
+                </span>
+                <span className="font-medium tabular-nums">
+                  {data.daysActive} / {data.requiredDays}{" "}
+                  {pluralize(data.requiredDays, "Day", "Days")} Collected
+                </span>
+              </div>
+              <Progress
+                value={Math.min(
+                  100,
+                  Math.round((data.daysActive / Math.max(1, data.requiredDays)) * 100),
+                )}
+              />
+            </div>
           </CardContent>
         </Card>
       )}
@@ -145,6 +179,10 @@ function WrappedPage() {
                 />
               )}
               <InfoTile label="Most common DNA" value={data.persona ?? "—"} />
+              <InfoTile
+                label="Active days in window"
+                value={`${data.daysActive} / ${data.totalPeriodDays} (${data.activeDayPct}%)`}
+              />
               <InfoTile
                 label="FocusFlow score growth"
                 value={`${data.growth!.scoreFrom} → ${data.growth!.scoreTo}`}

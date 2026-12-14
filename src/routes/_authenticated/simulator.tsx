@@ -7,11 +7,13 @@ import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { FlaskConical, TrendingUp, ArrowRight, Sparkles, Lock } from "lucide-react";
+import { ChartReportSkeleton } from "@/components/PageSkeletons";
 import {
   getSimulatorStatus,
   simulateScenario,
   SIMULATOR_MIN_ACTIVE_DAYS,
 } from "@/lib/growth.functions";
+import { getBrowserTimeZone } from "@/lib/date-utils";
 import { formatCount, pluralize } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/simulator")({
@@ -32,9 +34,10 @@ function SimulatorPage() {
   const statusFn = useServerFn(getSimulatorStatus);
   const simFn = useServerFn(simulateScenario);
 
+  const tz = getBrowserTimeZone();
   const statusQ = useQuery({
-    queryKey: ["simulator-status"],
-    queryFn: () => statusFn({}),
+    queryKey: ["simulator-status", tz],
+    queryFn: () => statusFn({ data: { timezone: tz } }),
   });
 
   const sim = useMutation({
@@ -45,6 +48,7 @@ function SimulatorPage() {
           fitnessDeltaMinPerDay: fitness,
           entertainmentDeltaMinPerDay: entertainment,
           wellnessDeltaMinPerDay: wellness,
+          timezone: tz,
         },
       }),
   });
@@ -57,6 +61,10 @@ function SimulatorPage() {
 
   const insufficientFromSim =
     sim.data && "insufficient" in sim.data && sim.data.insufficient ? sim.data : null;
+
+  if (statusQ.isPending) {
+    return <ChartReportSkeleton />;
+  }
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 pb-24">
@@ -104,6 +112,20 @@ function SimulatorPage() {
                 </span>
               </div>
               <Progress value={progressPct} />
+            </div>
+            <div className="grid gap-3 border-t border-border/60 pt-4 text-xs text-muted-foreground sm:grid-cols-3">
+              <div>
+                <p className="font-medium text-foreground">Projected FocusFlow Score</p>
+                <p>See expected score &amp; consistency delta per daily shift.</p>
+              </div>
+              <div>
+                <p className="font-medium text-foreground">Archetype trajectory</p>
+                <p>Preview whether routine changes shift your Productivity DNA.</p>
+              </div>
+              <div>
+                <p className="font-medium text-foreground">Grounded in 30-day baseline</p>
+                <p>Built from your real recent category mix—never generic guesses.</p>
+              </div>
             </div>
           </CardContent>
         </Card>

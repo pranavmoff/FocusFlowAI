@@ -1,6 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
+import { computeMetrics, type ActivityRow } from "./scoring";
+import { getLocalDateInZone } from "./date-utils";
+import {
+  fetchAllActivitiesInRange,
+  fetchAllHabitCompletions,
+  resolveUserTimeZone,
+} from "./query-helpers.server";
 
 function monthBounds(year: number, month: number) {
   const start = new Date(Date.UTC(year, month, 1));
@@ -34,79 +41,100 @@ export const getCalendarMonth = createServerFn({ method: "POST" })
       .object({
         year: z.number().int().min(2000).max(2100),
         month: z.number().int().min(0).max(11),
+        timezone: z.string().max(80).optional(),
       })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
+    const tz = await resolveUserTimeZone(context.supabase, context.userId, data.timezone);
     const { start, end } = monthBounds(data.year, data.month);
-    const [actsRes, habitsRes, tasksRes, emoRes] = await Promise.all([
-      (context.supabase as any)
-        .from("activities")
-        .select("activity_date,duration_minutes,score")
-        .gte("activity_date", start)
-        .lte("activity_date", end),
-      (context.supabase as any)
-        .from("habit_completions")
-        .select("completion_date")
-        .gte("completion_date", start)
-        .lte("completion_date", end),
+    const [acts, habits, tasksRes, emoRes] = await Promise.all([
+      fetchAllActivitiesInRange<ActivityRow>(context.supabase, context.userId, start, end),
+      fetchAllHabitCompletions(context.supabase, context.userId, start, end),
       (context.supabase as any)
         .from("tasks")
         .select("completed_at,completed")
+        .eq("user_id", context.userId)
+        .eq("completed", true)
         .not("completed_at", "is", null)
         .gte("completed_at", start)
-        .lte("completed_at", end + "T23:59:59"),
+        .lte("completed_at", end + "T23:59:59.999Z"),
       (context.supabase as any)
         .from("emotion_entries")
         .select("emotion,created_at")
+        .eq("user_id", context.userId)
         .gte("created_at", start)
-        .lte("created_at", end + "T23:59:59"),
+        .lte("created_at", end + "T23:59:59.999Z"),
     ]);
 
-    const days: Record<string, any> = {};
+    const days: Record<
+      string,
+      {
+        date: string;
+        activities: number;
+        total_minutes: number;
+        habits_completed: number;
+        tasks_completed: number;
+        emotions: string[];
+        activityRows: ActivityRow[];
+      }
+    > = {};
+
     function ensure(d: string) {
       days[d] ??= {
         date: d,
         activities: 0,
         total_minutes: 0,
-        score_sum: 0,
         habits_completed: 0,
         tasks_completed: 0,
-        emotions: [] as string[],
+        emotions: [],
+        activityRows: [],
       };
       return days[d];
     }
 
-    for (const a of actsRes.data ?? []) {
+    for (const a of acts) {
       const d = ensure(a.activity_date);
       d.activities++;
       d.total_minutes += a.duration_minutes ?? 0;
-      d.score_sum += (a.score ?? 0) * (a.duration_minutes ?? 0);
+      d.activityRows.push(a);
     }
-    for (const h of habitsRes.data ?? []) ensure(h.completion_date).habits_completed++;
+    for (const h of habits) {
+      ensure(h.completion_date).habits_completed++;
+    }
     for (const t of tasksRes.data ?? []) {
       if (!t.completed_at) continue;
-      ensure(String(t.completed_at).slice(0, 10)).tasks_completed++;
+      const localDate = getLocalDateInZone(tz, new Date(t.completed_at));
+      if (localDate >= start && localDate <= end) {
+        ensure(localDate).tasks_completed++;
+      }
     }
     for (const e of emoRes.data ?? []) {
-      ensure(String(e.created_at).slice(0, 10)).emotions.push(e.emotion);
+      const localDate = getLocalDateInZone(tz, new Date(e.created_at));
+      if (localDate >= start && localDate <= end) {
+        ensure(localDate).emotions.push(e.emotion);
+      }
     }
 
-    // Compute per-day FocusFlow-style score 0-100
-    const result = Object.values(days).map((d: any) => {
-      const weighted = d.total_minutes ? d.score_sum / d.total_minutes : 0; // -10..10
-      const baseFromActivities = Math.max(0, Math.min(100, (weighted + 10) * 5)); // 0..100
-      const habitBonus = Math.min(20, d.habits_completed * 3);
-      const taskBonus = Math.min(10, d.tasks_completed * 2);
-      const dayScore = Math.round(
-        Math.max(0, Math.min(100, baseFromActivities * 0.7 + habitBonus + taskBonus)),
-      );
-      // Dominant emotion
+    // Use unified FocusFlow scoring methodology (windowDays = 1) per day
+    const result = Object.values(days).map((d) => {
+      const m = computeMetrics(d.activityRows, 1, d.habits_completed);
+      const dayScore =
+        d.activityRows.length > 0 && d.total_minutes > 0
+          ? m.focusFlowScore
+          : Math.min(10, d.habits_completed);
+
       const counts: Record<string, number> = {};
       for (const em of d.emotions) counts[em] = (counts[em] ?? 0) + 1;
       const dominant = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+
       return {
-        ...d,
+        date: d.date,
+        activities: d.activities,
+        total_minutes: Math.max(0, d.total_minutes),
+        habits_completed: d.habits_completed,
+        tasks_completed: d.tasks_completed,
+        emotions: d.emotions,
         score: dayScore,
         score_band: dayScore >= 70 ? "high" : dayScore >= 40 ? "mid" : "low",
         dominant_emotion: dominant,
@@ -120,32 +148,46 @@ export const getCalendarMonth = createServerFn({ method: "POST" })
 export const getDaySummary = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) =>
-    z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).parse(d),
+    z
+      .object({
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        timezone: z.string().max(80).optional(),
+      })
+      .parse(d),
   )
   .handler(async ({ data, context }) => {
+    const tz = await resolveUserTimeZone(context.supabase, context.userId, data.timezone);
     const start = data.date;
-    const end = data.date + "T23:59:59";
+    // Widen UTC query +/-1 day then filter in user's timezone so edge hours never miss
     const [actsRes, habRes, tasksRes, emoRes] = await Promise.all([
       (context.supabase as any)
         .from("activities")
-        .select("id,name,sub_activity,category,score,duration_minutes")
+        .select("id,name,sub_activity,category,score,duration_minutes,activity_date")
+        .eq("user_id", context.userId)
         .eq("activity_date", start),
       (context.supabase as any)
         .from("habit_completions")
         .select("user_habit_id")
+        .eq("user_id", context.userId)
         .eq("completion_date", start),
       (context.supabase as any)
         .from("tasks")
-        .select("id,title,priority")
+        .select("id,title,priority,completed_at")
+        .eq("user_id", context.userId)
         .eq("completed", true)
-        .gte("completed_at", start)
-        .lte("completed_at", end),
+        .not("completed_at", "is", null),
       (context.supabase as any)
         .from("emotion_entries")
         .select("id,emotion,created_at")
-        .gte("created_at", start)
-        .lte("created_at", end),
+        .eq("user_id", context.userId),
     ]);
+
+    const dayTasks = (tasksRes.data ?? []).filter(
+      (t: any) => t.completed_at && getLocalDateInZone(tz, new Date(t.completed_at)) === start,
+    );
+    const emotions = (emoRes.data ?? []).filter(
+      (e: any) => getLocalDateInZone(tz, new Date(e.created_at)) === start,
+    );
 
     let habitNames: any[] = [];
     if (habRes.data?.length) {
@@ -157,30 +199,16 @@ export const getDaySummary = createServerFn({ method: "POST" })
       habitNames = h2 ?? [];
     }
 
-    const totalMin = (actsRes.data ?? []).reduce(
-      (s: number, a: any) => s + (a.duration_minutes ?? 0),
-      0,
-    );
-    const weighted = totalMin
-      ? (actsRes.data ?? []).reduce(
-          (s: number, a: any) => s + (a.score ?? 0) * (a.duration_minutes ?? 0),
-          0,
-        ) / totalMin
-      : 0;
-    const base = Math.max(0, Math.min(100, (weighted + 10) * 5));
-    const score = Math.round(
-      Math.max(
-        0,
-        Math.min(
-          100,
-          base * 0.7 +
-            Math.min(20, habitNames.length * 3) +
-            Math.min(10, (tasksRes.data?.length ?? 0) * 2),
-        ),
-      ),
-    );
+    const acts = (actsRes.data ?? []) as Array<
+      ActivityRow & { id: string; sub_activity: string | null }
+    >;
+    const totalMin = acts.reduce((s, a) => s + (a.duration_minutes ?? 0), 0);
+    const metrics = computeMetrics(acts, 1, habRes.data?.length ?? 0);
+    const score =
+      acts.length > 0 && totalMin > 0
+        ? metrics.focusFlowScore
+        : Math.min(10, habRes.data?.length ?? 0);
 
-    const emotions = emoRes.data ?? [];
     const counts: Record<string, number> = {};
     for (const e of emotions) counts[e.emotion] = (counts[e.emotion] ?? 0) + 1;
     const dominant = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
@@ -193,9 +221,9 @@ export const getDaySummary = createServerFn({ method: "POST" })
 
     return {
       date: data.date,
-      activities: actsRes.data ?? [],
+      activities: acts,
       habits: habitNames,
-      tasks: tasksRes.data ?? [],
+      tasks: dayTasks,
       emotions,
       dominant_emotion: dominant,
       score,

@@ -4,6 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
 import { coachChatStream } from "@/lib/coach.functions";
 import { getMyProfile } from "@/lib/profile.functions";
+import { getBrowserTimeZone } from "@/lib/date-utils";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { Send, Sparkles, Bot, User, Square, RotateCcw, AlertTriangle } from "lucide-react";
 
@@ -114,7 +115,7 @@ function Coach() {
         .map(({ role, content }) => ({ role, content }));
 
       const response = await streamChat({
-        data: { messages: payloadMessages },
+        data: { messages: payloadMessages, timezone: getBrowserTimeZone() },
         signal: controller.signal,
       });
 

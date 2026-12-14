@@ -1,4 +1,4 @@
-// FocusFlow scoring , pure functions, shared client+server.
+// FocusFlow scoring: pure functions, shared client + server.
 
 export type Category =
   | "learning"
@@ -31,8 +31,10 @@ export interface MetricBreakdown {
   wellness: number; // 0-100
   learning: number; // 0-100
   distraction: number; // 0-100 (higher = more distracted)
+  habitBonus: number; // 0-10
+  daysWithProductive: number;
   focusFlowScore: number; // 0-100 weighted
-  // Raw breakdowns:
+  // Raw breakdowns (clamped >= 0):
   learningMin: number;
   deepWorkMin: number;
   fitnessMin: number;
@@ -46,9 +48,36 @@ export interface MetricBreakdown {
   totalMin: number;
 }
 
-export function computeMetrics(rows: ActivityRow[], windowDays = 7): MetricBreakdown {
-  const totalMin = sum(rows.map((r) => r.duration_minutes));
-  if (rows.length === 0 || totalMin === 0) {
+/**
+ * Count distinct calendar dates that have net positive (> 0) tracked duration.
+ * Multiple activities on the same date count as 1 day, and dates whose
+ * positive entries were completely negated by corrections do not count.
+ */
+export function countValidActiveDays(
+  rows: Array<Pick<ActivityRow, "activity_date" | "duration_minutes">>,
+): number {
+  const byDate = new Map<string, number>();
+  for (const r of rows) {
+    if (!r.activity_date) continue;
+    byDate.set(r.activity_date, (byDate.get(r.activity_date) ?? 0) + (r.duration_minutes ?? 0));
+  }
+  let count = 0;
+  for (const total of byDate.values()) {
+    if (total > 0) count++;
+  }
+  return count;
+}
+
+export function computeMetrics(
+  rows: ActivityRow[],
+  windowDays = 7,
+  habitCompletionsCount = 0,
+): MetricBreakdown {
+  const safeWindowDays = Math.max(1, Math.floor(windowDays));
+  const totalMin = Math.max(0, sum(rows.map((r) => r.duration_minutes)));
+  const habitBonus = clamp(Math.floor(habitCompletionsCount), 0, 10);
+
+  if (rows.length === 0 || totalMin <= 0) {
     return {
       productivity: 0,
       consistency: 0,
@@ -56,6 +85,8 @@ export function computeMetrics(rows: ActivityRow[], windowDays = 7): MetricBreak
       wellness: 0,
       learning: 0,
       distraction: 0,
+      habitBonus: 0,
+      daysWithProductive: 0,
       focusFlowScore: 0,
       learningMin: 0,
       deepWorkMin: 0,
@@ -70,26 +101,68 @@ export function computeMetrics(rows: ActivityRow[], windowDays = 7): MetricBreak
       totalMin: 0,
     };
   }
-  const learningMin = sumBy(rows, (r) => r.category === "learning");
-  const deepWorkMin = sumBy(rows, (r) => r.category === "work" && r.score >= 7);
-  const fitnessMin = sumBy(rows, (r) => r.category === "fitness");
-  const wellnessMin = sumBy(rows, (r) => r.category === "wellness");
-  const entertainmentMin = sumBy(rows, (r) => r.category === "entertainment");
-  const distractionMin = sumBy(rows, (r) => r.score <= DISTRACTION_THRESHOLD);
-  const personalMin = sumBy(rows, (r) => r.category === "personal");
-  const socialMin = sumBy(rows, (r) => r.category === "social");
-  const sleepMin = sumBy(rows, (r) => r.category === "sleep");
-  const otherMin = sumBy(rows, (r) => r.category === "other");
-  const productiveMin = sumBy(rows, (r) => PRODUCTIVE.includes(r.category) && r.score > 0);
-  const focusMin = sumBy(rows, (r) => FOCUS.includes(r.category) && r.score >= 7);
-  const wellnessAll = sumBy(rows, (r) => WELLNESS.includes(r.category));
+
+  const learningMin = Math.max(
+    0,
+    sumBy(rows, (r) => r.category === "learning"),
+  );
+  const deepWorkMin = Math.max(
+    0,
+    sumBy(rows, (r) => r.category === "work" && r.score >= 7),
+  );
+  const fitnessMin = Math.max(
+    0,
+    sumBy(rows, (r) => r.category === "fitness"),
+  );
+  const wellnessMin = Math.max(
+    0,
+    sumBy(rows, (r) => r.category === "wellness"),
+  );
+  const entertainmentMin = Math.max(
+    0,
+    sumBy(rows, (r) => r.category === "entertainment"),
+  );
+  const distractionMin = Math.max(
+    0,
+    sumBy(rows, (r) => r.score <= DISTRACTION_THRESHOLD),
+  );
+  const personalMin = Math.max(
+    0,
+    sumBy(rows, (r) => r.category === "personal"),
+  );
+  const socialMin = Math.max(
+    0,
+    sumBy(rows, (r) => r.category === "social"),
+  );
+  const sleepMin = Math.max(
+    0,
+    sumBy(rows, (r) => r.category === "sleep"),
+  );
+  const otherMin = Math.max(
+    0,
+    sumBy(rows, (r) => r.category === "other"),
+  );
+  const productiveMin = Math.max(
+    0,
+    sumBy(rows, (r) => PRODUCTIVE.includes(r.category) && r.score > 0),
+  );
+  const focusMin = Math.max(
+    0,
+    sumBy(rows, (r) => FOCUS.includes(r.category) && r.score >= 7),
+  );
+  const wellnessAll = Math.max(
+    0,
+    sumBy(rows, (r) => WELLNESS.includes(r.category)),
+  );
 
   // Productivity: ratio of weighted-positive minutes to total. No baseline.
-  const weightedPositive = sum(
-    rows.filter((r) => r.score > 0).map((r) => r.duration_minutes * (r.score / 10)),
+  const weightedPositive = Math.max(
+    0,
+    sum(rows.filter((r) => r.score > 0).map((r) => r.duration_minutes * (r.score / 10))),
   );
-  const weightedNegative = sum(
-    rows.filter((r) => r.score < 0).map((r) => r.duration_minutes * (Math.abs(r.score) / 10)),
+  const weightedNegative = Math.max(
+    0,
+    sum(rows.filter((r) => r.score < 0).map((r) => r.duration_minutes * (Math.abs(r.score) / 10))),
   );
   const productivity = clamp(
     ((weightedPositive - 0.5 * weightedNegative) / Math.max(totalMin, 60)) * 100,
@@ -97,27 +170,38 @@ export function computeMetrics(rows: ActivityRow[], windowDays = 7): MetricBreak
     100,
   );
 
-  // Consistency: how many of the last N days had productive activity
-  const daysWithProductive = new Set(rows.filter((r) => r.score >= 5).map((r) => r.activity_date))
-    .size;
-  const consistency = clamp((daysWithProductive / windowDays) * 100, 0, 100);
+  // Consistency: distinct dates in window with net positive productive activity (score >= 5)
+  const prodMinutesByDate = new Map<string, number>();
+  for (const r of rows) {
+    if (r.score >= 5) {
+      prodMinutesByDate.set(
+        r.activity_date,
+        (prodMinutesByDate.get(r.activity_date) ?? 0) + r.duration_minutes,
+      );
+    }
+  }
+  let daysWithProductive = 0;
+  for (const mins of prodMinutesByDate.values()) {
+    if (mins > 0) daysWithProductive++;
+  }
+  const consistency = clamp((daysWithProductive / safeWindowDays) * 100, 0, 100);
 
   // Focus: deep work share. No baseline bonus.
   const focusDenominator = productiveMin + distractionMin;
   const focus = focusDenominator > 0 ? clamp((focusMin / focusDenominator) * 100, 0, 100) : 0;
 
   // Wellness: target ~60 min/day of fitness+wellness across window
-  const wellness = clamp((wellnessAll / (windowDays * 60)) * 100, 0, 100);
+  const wellness = clamp((wellnessAll / (safeWindowDays * 60)) * 100, 0, 100);
 
   // Learning
-  const learning = clamp((learningMin / (windowDays * 90)) * 100, 0, 100);
+  const learning = clamp((learningMin / (safeWindowDays * 90)) * 100, 0, 100);
 
   // Distraction: scale 0-100
-  const distraction = clamp((distractionMin / (windowDays * 60)) * 100, 0, 100);
+  const distraction = clamp((distractionMin / (safeWindowDays * 60)) * 100, 0, 100);
 
-  // FocusFlow = 0.4P + 0.3C + 0.2F + 0.1W, minus distraction penalty
+  // FocusFlow = 0.4P + 0.3C + 0.2F + 0.1W - 0.15*Distraction + HabitBonus (0..10)
   const base = 0.4 * productivity + 0.3 * consistency + 0.2 * focus + 0.1 * wellness;
-  const focusFlowScore = clamp(base - distraction * 0.15, 0, 100);
+  const focusFlowScore = clamp(base - distraction * 0.15 + habitBonus, 0, 100);
 
   return {
     productivity: round(productivity),
@@ -126,6 +210,8 @@ export function computeMetrics(rows: ActivityRow[], windowDays = 7): MetricBreak
     wellness: round(wellness),
     learning: round(learning),
     distraction: round(distraction),
+    habitBonus,
+    daysWithProductive,
     focusFlowScore: round(focusFlowScore),
     learningMin,
     deepWorkMin,
