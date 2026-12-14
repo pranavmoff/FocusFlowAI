@@ -84,6 +84,13 @@ export function formatDuration(minutes: number): string {
   return `${m}m`;
 }
 
+/** Signed duration format preserving negative adjustments, e.g. "-1h", "45m". */
+export function formatSignedDuration(minutes: number): string {
+  const rounded = Math.round(minutes || 0);
+  if (rounded < 0) return `-${formatDuration(Math.abs(rounded))}`;
+  return formatDuration(rounded);
+}
+
 /** Return singular or plural noun based on count. */
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
   return count === 1 ? singular : plural;

@@ -87,15 +87,25 @@ export const toggleTask = createServerFn({ method: "POST" })
     z.object({ id: z.string().uuid(), completed: z.boolean() }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { error } = await (context.supabase as any)
+    const completedAt = data.completed ? new Date().toISOString() : null;
+    const { data: updated, error } = await (context.supabase as any)
       .from("tasks")
       .update({
         completed: data.completed,
-        completed_at: data.completed ? new Date().toISOString() : null,
+        completed_at: completedAt,
       })
-      .eq("id", data.id);
+      .eq("id", data.id)
+      .eq("user_id", context.userId)
+      .select("id,completed,completed_at")
+      .maybeSingle();
     if (error) throw new Error(error.message);
-    return { ok: true };
+    if (!updated) throw new Error("Task not found");
+    return {
+      ok: true,
+      id: updated.id,
+      completed: updated.completed,
+      completed_at: updated.completed_at,
+    };
   });
 
 export const toggleSubtask = createServerFn({ method: "POST" })
@@ -116,7 +126,11 @@ export const deleteTask = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
-    const { error } = await (context.supabase as any).from("tasks").delete().eq("id", data.id);
+    const { error } = await (context.supabase as any)
+      .from("tasks")
+      .delete()
+      .eq("id", data.id)
+      .eq("user_id", context.userId);
     if (error) throw new Error(error.message);
     return { ok: true };
   });

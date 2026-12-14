@@ -59,9 +59,12 @@ export const listGoals = createServerFn({ method: "GET" })
         if (!activityMatchesGoal(a, g)) continue;
         achieved += a.duration_minutes;
       }
+      const safeAchieved = Math.max(0, achieved);
       const pct =
-        g.target_minutes > 0 ? Math.min(100, Math.round((achieved / g.target_minutes) * 100)) : 0;
-      return { ...g, achieved_minutes: achieved, pct };
+        g.target_minutes > 0
+          ? Math.max(0, Math.min(100, Math.round((safeAchieved / g.target_minutes) * 100)))
+          : 0;
+      return { ...g, achieved_minutes: safeAchieved, pct };
     });
     return { goals: progress };
   });

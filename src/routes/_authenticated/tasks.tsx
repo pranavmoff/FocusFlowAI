@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -10,8 +10,27 @@ import {
   deleteTask,
 } from "@/lib/tasks.functions";
 import { HoursMinutesInput, totalMinutes } from "@/components/HoursMinutesInput";
-import { formatDate, formatDuration } from "@/lib/format";
-import { Plus, Trash2, X, Clock } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { formatCount, formatDate, formatDateTime, formatDuration } from "@/lib/format";
+import {
+  Plus,
+  Trash2,
+  X,
+  Clock,
+  RotateCcw,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+} from "lucide-react";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_authenticated/tasks")({
@@ -36,6 +55,16 @@ function TasksPage() {
   const [estHours, setEstHours] = useState(0);
   const [estMinutes, setEstMinutes] = useState(0);
   const [subs, setSubs] = useState<string[]>([""]);
+  const [creating, setCreating] = useState(false);
+
+  const [showCompleted, setShowCompleted] = useState(true);
+  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{
+    id: string;
+    title: string;
+    subtaskCount: number;
+  } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   async function refresh() {
     await qc.invalidateQueries();
@@ -43,12 +72,17 @@ function TasksPage() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (creating) return;
+    if (!title.trim()) {
+      toast.error("Enter a task title.");
+      return;
+    }
     const est = totalMinutes(estHours, estMinutes);
     if (est > 1440) {
       toast.error("Estimated time cannot exceed 24 hours.");
       return;
     }
+    setCreating(true);
     try {
       await createFn({
         data: {
@@ -70,14 +104,77 @@ function TasksPage() {
       setEstHours(0);
       setEstMinutes(0);
       await refresh();
-    } catch (e: any) {
-      toast.error(e?.message ?? "Failed");
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Failed to create task");
+    } finally {
+      setCreating(false);
     }
   }
 
-  const items = tasks.data?.items ?? [];
-  const active = items.filter((t: any) => !t.completed);
-  const done = items.filter((t: any) => t.completed);
+  async function handleToggleTask(task: any, completed: boolean) {
+    if (busyTaskId === task.id) return;
+    setBusyTaskId(task.id);
+    try {
+      await toggleFn({ data: { id: task.id, completed } });
+      await refresh();
+      if (completed) {
+        toast.success("Task moved to Completed", {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              toggleFn({ data: { id: task.id, completed: false } })
+                .then(() => refresh())
+                .catch(() => toast.error("Could not restore task"));
+            },
+          },
+        });
+      } else {
+        toast.success("Task restored to active");
+      }
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Could not update task");
+    } finally {
+      setBusyTaskId(null);
+    }
+  }
+
+  async function handleToggleSubtask(sid: string, completed: boolean) {
+    try {
+      await subToggle({ data: { id: sid, completed } });
+      await refresh();
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Could not update subtask");
+    }
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete || deleting) return;
+    setDeleting(true);
+    try {
+      await delFn({ data: { id: pendingDelete.id } });
+      toast.success("Task permanently deleted");
+      setPendingDelete(null);
+      await refresh();
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Could not delete task");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const items = useMemo(() => tasks.data?.items ?? [], [tasks.data?.items]);
+  const active = useMemo(() => items.filter((t: any) => !t.completed), [items]);
+  const done = useMemo(
+    () =>
+      items
+        .filter((t: any) => t.completed)
+        .sort((a: any, b: any) => {
+          const at = a.completed_at ? new Date(a.completed_at).getTime() : 0;
+          const bt = b.completed_at ? new Date(b.completed_at).getTime() : 0;
+          return bt - at;
+        }),
+    [items],
+  );
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 pb-24">
@@ -87,6 +184,7 @@ function TasksPage() {
           <h1 className="font-display text-3xl font-semibold">Tasks</h1>
         </div>
         <button
+          type="button"
           onClick={() => setOpen(true)}
           className="inline-flex items-center gap-1 rounded-full bg-gradient-primary px-4 py-2 text-xs font-medium text-primary-foreground"
         >
@@ -97,58 +195,84 @@ function TasksPage() {
       {tasks.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
 
       <section className="space-y-2">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs uppercase tracking-widest text-muted-foreground">
+            Active ({active.length})
+          </h2>
+        </div>
         {active.length === 0 && !tasks.isLoading && (
           <p className="glass rounded-2xl p-6 text-center text-sm text-muted-foreground">
-            No active tasks. Create one to get started.
+            {done.length > 0
+              ? "All caught up. Restore a completed task below or create a new one."
+              : "No active tasks. Create one to get started."}
           </p>
         )}
         {active.map((t: any) => (
           <TaskCard
             key={t.id}
             task={t}
-            onToggle={async (completed: boolean) => {
-              await toggleFn({ data: { id: t.id, completed } });
-              await refresh();
-            }}
-            onSub={async (sid: string, c: boolean) => {
-              await subToggle({ data: { id: sid, completed: c } });
-              await refresh();
-            }}
-            onDelete={async () => {
-              if (confirm("Delete task?")) {
-                await delFn({ data: { id: t.id } });
-                await refresh();
-              }
-            }}
+            busy={busyTaskId === t.id}
+            onToggle={(completed: boolean) => handleToggleTask(t, completed)}
+            onSub={handleToggleSubtask}
+            onDelete={() =>
+              setPendingDelete({
+                id: t.id,
+                title: t.title,
+                subtaskCount: t.subtasks?.length ?? 0,
+              })
+            }
           />
         ))}
       </section>
 
-      {done.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-xs uppercase tracking-widest text-muted-foreground">Completed</h2>
-          {done.slice(0, 10).map((t: any) => (
-            <TaskCard
-              key={t.id}
-              task={t}
-              onToggle={async (completed: boolean) => {
-                await toggleFn({ data: { id: t.id, completed } });
-                await refresh();
-              }}
-              onSub={async (sid: string, c: boolean) => {
-                await subToggle({ data: { id: sid, completed: c } });
-                await refresh();
-              }}
-              onDelete={async () => {
-                if (confirm("Delete task?")) {
-                  await delFn({ data: { id: t.id } });
-                  await refresh();
-                }
-              }}
-            />
-          ))}
-        </section>
-      )}
+      {/* Dedicated Completed Tasks section */}
+      <section className="glass space-y-3 rounded-3xl p-5">
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setShowCompleted((s) => !s)}
+            className="flex items-center gap-2 text-left"
+          >
+            <CheckCircle2 className="h-4 w-4 text-success" />
+            <h2 className="font-display text-base font-semibold">Completed</h2>
+            <span className="rounded-full bg-surface/80 px-2.5 py-0.5 text-xs text-muted-foreground">
+              {formatCount(done.length, "task")}
+            </span>
+            {showCompleted ? (
+              <ChevronUp className="h-4 w-4 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-muted-foreground" />
+            )}
+          </button>
+        </div>
+
+        {showCompleted && (
+          <div className="space-y-2">
+            {done.length === 0 ? (
+              <p className="py-4 text-center text-xs text-muted-foreground">
+                Completed tasks appear here so you can review, restore, or permanently delete them.
+              </p>
+            ) : (
+              done.map((t: any) => (
+                <TaskCard
+                  key={t.id}
+                  task={t}
+                  busy={busyTaskId === t.id}
+                  onToggle={(completed: boolean) => handleToggleTask(t, completed)}
+                  onSub={handleToggleSubtask}
+                  onDelete={() =>
+                    setPendingDelete({
+                      id: t.id,
+                      title: t.title,
+                      subtaskCount: t.subtasks?.length ?? 0,
+                    })
+                  }
+                />
+              ))
+            )}
+          </div>
+        )}
+      </section>
 
       {open && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4">
@@ -159,6 +283,7 @@ function TasksPage() {
             <button
               type="button"
               onClick={() => setOpen(false)}
+              aria-label="Close new task modal"
               className="absolute right-3 top-3 rounded-full bg-surface/60 p-1"
             >
               <X className="h-4 w-4" />
@@ -225,6 +350,7 @@ function TasksPage() {
                     <button
                       type="button"
                       onClick={() => setSubs((arr) => arr.filter((_, j) => j !== i))}
+                      aria-label={`Remove subtask ${i + 1}`}
                       className="rounded-xl border border-border px-3 text-sm"
                     >
                       −
@@ -244,18 +370,47 @@ function TasksPage() {
             </div>
             <button
               type="submit"
-              className="w-full rounded-full bg-gradient-primary py-2.5 text-sm font-medium text-primary-foreground"
+              disabled={creating}
+              className="w-full rounded-full bg-gradient-primary py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
             >
-              Create
+              {creating ? "Creating…" : "Create"}
             </button>
           </form>
         </div>
       )}
+
+      <AlertDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(isOpen) => !isOpen && !deleting && setPendingDelete(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Permanently delete task?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes &ldquo;{pendingDelete?.title}&rdquo;
+              {pendingDelete && pendingDelete.subtaskCount > 0
+                ? ` and its ${formatCount(pendingDelete.subtaskCount, "subtask")}`
+                : ""}
+              . This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDelete}
+              disabled={deleting}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {deleting ? "Deleting…" : "Delete permanently"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
 
-function TaskCard({ task, onToggle, onSub, onDelete }: any) {
+function TaskCard({ task, busy, onToggle, onSub, onDelete }: any) {
   const priColor =
     task.priority === "high"
       ? "text-red-400"
@@ -263,11 +418,15 @@ function TaskCard({ task, onToggle, onSub, onDelete }: any) {
         ? "text-yellow-400"
         : "text-emerald-400";
   return (
-    <div className="glass rounded-2xl p-4">
+    <div
+      className={`glass rounded-2xl p-4 ${task.completed ? "border-border/40 bg-surface/35" : ""}`}
+    >
       <div className="flex items-start gap-3">
         <input
           type="checkbox"
           checked={task.completed}
+          disabled={busy}
+          aria-label={task.completed ? `Restore ${task.title}` : `Complete ${task.title}`}
           onChange={(e) => onToggle(e.target.checked)}
           className="mt-1 h-5 w-5 accent-primary"
         />
@@ -285,14 +444,17 @@ function TaskCard({ task, onToggle, onSub, onDelete }: any) {
           {task.description && (
             <p className="mt-1 text-xs text-muted-foreground">{task.description}</p>
           )}
-          {task.due_date && (
-            <p className="mt-1 text-xs text-muted-foreground">Due {formatDate(task.due_date)}</p>
-          )}
-          {task.estimated_minutes ? (
-            <p className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <Clock className="h-3 w-3" /> {formatDuration(task.estimated_minutes)}
-            </p>
-          ) : null}
+          <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            {task.due_date && <span>Due {formatDate(task.due_date)}</span>}
+            {task.estimated_minutes ? (
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3 w-3" /> {formatDuration(task.estimated_minutes)}
+              </span>
+            ) : null}
+            {task.completed && task.completed_at && (
+              <span>Completed {formatDateTime(task.completed_at)}</span>
+            )}
+          </div>
           {task.subtasks.length > 0 && (
             <div className="mt-3 space-y-1.5">
               <div className="h-1.5 overflow-hidden rounded-full bg-surface/60">
@@ -318,9 +480,27 @@ function TaskCard({ task, onToggle, onSub, onDelete }: any) {
             </div>
           )}
         </div>
-        <button onClick={onDelete} className="text-muted-foreground hover:text-destructive">
-          <Trash2 className="h-4 w-4" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {task.completed && (
+            <button
+              type="button"
+              onClick={() => onToggle(false)}
+              disabled={busy}
+              aria-label={`Restore ${task.title}`}
+              className="inline-flex items-center gap-1 rounded-full border border-border/70 px-2.5 py-1 text-xs text-foreground transition hover:bg-surface disabled:opacity-50"
+            >
+              <RotateCcw className="h-3 w-3" /> Restore
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onDelete}
+            aria-label={`Delete ${task.title}`}
+            className="rounded-lg p-1.5 text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
       </div>
     </div>
   );

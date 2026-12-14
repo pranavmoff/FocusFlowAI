@@ -5,6 +5,12 @@ import { generateText, Output } from "ai";
 import { getAiModel, aiTimeoutSignal } from "./ai-provider.server";
 import type { Category, ActivityRow } from "./scoring";
 import { computeMetrics, derivePersona } from "./scoring";
+import {
+  DAILY_MAX_MINUTES,
+  DEFAULT_ACTIVITY_PAGE_SIZE,
+  computePaginationMeta,
+  validateDailyActivityChange,
+} from "./activity-validation";
 
 const CATEGORIES = [
   "learning",
@@ -179,7 +185,55 @@ function keywordClassify(name: string): { category: Category; score: number } | 
   return null;
 }
 
-/** Add a single activity. Saves immediately; AI classification runs in background. */
+function formatPgActivityError(err: { code?: string; message?: string } | null): string {
+  const msg = err?.message ?? "Could not save activity";
+  if (err?.code === "23514" || msg.includes("Daily activity limit") || msg.includes("negative")) {
+    return msg;
+  }
+  return msg;
+}
+
+async function fetchDayTotalMinutes(
+  supabase: any,
+  userId: string,
+  activityDate: string,
+): Promise<number> {
+  const { data, error } = await supabase
+    .from("activities")
+    .select("duration_minutes")
+    .eq("user_id", userId)
+    .eq("activity_date", activityDate);
+  if (error) throw new Error(error.message);
+  return (data ?? []).reduce((sum: number, row: { duration_minutes: number }) => {
+    return sum + (row.duration_minutes ?? 0);
+  }, 0);
+}
+
+/** Get total and remaining available minutes for a given date. */
+export const getDailyActivitySummary = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        activity_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const totalMinutes = await fetchDayTotalMinutes(
+      context.supabase,
+      context.userId,
+      data.activity_date,
+    );
+    return {
+      activity_date: data.activity_date,
+      totalMinutes,
+      remainingMinutes: Math.max(0, DAILY_MAX_MINUTES - totalMinutes),
+      maxMinutes: DAILY_MAX_MINUTES,
+    };
+  });
+
+/** Add a single activity or valid negative correction. Enforces 1,440-minute daily cap. */
 export const addActivity = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) =>
@@ -187,19 +241,35 @@ export const addActivity = createServerFn({ method: "POST" })
       .object({
         activity_name: z.string().trim().min(1).max(120),
         sub_activity: z.string().trim().max(120).optional().nullable(),
-        hours: z.number().min(0).max(24).optional(),
-        minutes: z.number().int().min(0).max(1440).optional(),
+        hours: z.number().min(-24).max(24).optional(),
+        minutes: z.number().int().min(-1440).max(1440).optional(),
         activity_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       })
-      .refine((v) => (v.minutes ?? 0) > 0 || (v.hours ?? 0) > 0, { message: "Duration required" })
+      .refine((v) => (v.minutes != null ? v.minutes !== 0 : (v.hours ?? 0) !== 0), {
+        message: "Duration must be non-zero",
+      })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
     const normalized = data.activity_name.trim().toLowerCase();
     const duration_minutes =
-      data.minutes != null ? Math.floor(data.minutes) : Math.round((data.hours ?? 0) * 60);
-    if (duration_minutes <= 0 || duration_minutes > 1440)
-      throw new Error("Duration must be between 1 minute and 24 hours");
+      data.minutes != null ? Math.trunc(data.minutes) : Math.round((data.hours ?? 0) * 60);
+    if (duration_minutes === 0 || Math.abs(duration_minutes) > DAILY_MAX_MINUTES) {
+      throw new Error("Duration must be between -1,440 and 1,440 minutes (non-zero).");
+    }
+
+    const existingDayMinutes = await fetchDayTotalMinutes(
+      context.supabase,
+      context.userId,
+      data.activity_date,
+    );
+    const check = validateDailyActivityChange({
+      existingDayMinutes,
+      deltaMinutes: duration_minutes,
+    });
+    if (!check.ok) {
+      throw new Error(check.error);
+    }
 
     let category: Category = "other";
     let score = 0;
@@ -247,9 +317,14 @@ export const addActivity = createServerFn({ method: "POST" })
       })
       .select("id")
       .single();
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(formatPgActivityError(error));
 
-    return { id: inserted!.id, needsClassification: category === "other" && score === 0 };
+    return {
+      id: inserted!.id,
+      needsClassification: category === "other" && score === 0,
+      dayTotalMinutes: check.newTotal,
+      remainingMinutes: check.remainingMinutes,
+    };
   });
 
 /** Background-classify a stored activity. Failures are swallowed — saving must never depend on AI. */
@@ -357,26 +432,60 @@ export const updateActivity = createServerFn({ method: "POST" })
         id: z.string().uuid(),
         activity_name: z.string().trim().min(1).max(120),
         sub_activity: z.string().trim().max(120).optional().nullable(),
-        hours: z.number().min(0).max(24).optional(),
-        minutes: z.number().int().min(0).max(1440).optional(),
+        hours: z.number().min(-24).max(24).optional(),
+        minutes: z.number().int().min(-1440).max(1440).optional(),
         activity_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       })
-      .refine((v) => (v.minutes ?? 0) > 0 || (v.hours ?? 0) > 0, { message: "Duration required" })
+      .refine((v) => (v.minutes != null ? v.minutes !== 0 : (v.hours ?? 0) !== 0), {
+        message: "Duration must be non-zero",
+      })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
     const normalized = data.activity_name.trim().toLowerCase();
     const { data: existing } = await context.supabase
       .from("activities")
-      .select("normalized_name")
+      .select("id,normalized_name,duration_minutes,activity_date")
       .eq("id", data.id)
+      .eq("user_id", context.userId)
       .maybeSingle();
-    const nameChanged = !existing || existing.normalized_name !== normalized;
+    if (!existing) throw new Error("Activity not found");
+
+    const nameChanged = existing.normalized_name !== normalized;
 
     const duration_minutes =
-      data.minutes != null ? Math.floor(data.minutes) : Math.round((data.hours ?? 0) * 60);
-    if (duration_minutes <= 0 || duration_minutes > 1440)
-      throw new Error("Duration must be between 1 minute and 24 hours");
+      data.minutes != null ? Math.trunc(data.minutes) : Math.round((data.hours ?? 0) * 60);
+    if (duration_minutes === 0 || Math.abs(duration_minutes) > DAILY_MAX_MINUTES) {
+      throw new Error("Duration must be between -1,440 and 1,440 minutes (non-zero).");
+    }
+
+    if (existing.activity_date !== data.activity_date && existing.duration_minutes > 0) {
+      const oldDayMinutes = await fetchDayTotalMinutes(
+        context.supabase,
+        context.userId,
+        existing.activity_date,
+      );
+      if (oldDayMinutes - existing.duration_minutes < 0) {
+        throw new Error(
+          `Cannot move this activity off ${existing.activity_date} while negative adjustments depend on its duration.`,
+        );
+      }
+    }
+
+    const targetDayMinutes = await fetchDayTotalMinutes(
+      context.supabase,
+      context.userId,
+      data.activity_date,
+    );
+    const check = validateDailyActivityChange({
+      existingDayMinutes: targetDayMinutes,
+      deltaMinutes: duration_minutes,
+      previousRowMinutesOnSameDate:
+        existing.activity_date === data.activity_date ? existing.duration_minutes : 0,
+    });
+    if (!check.ok) {
+      throw new Error(check.error);
+    }
 
     const patch: any = {
       name: data.activity_name.trim(),
@@ -393,9 +502,15 @@ export const updateActivity = createServerFn({ method: "POST" })
     const { error } = await (context.supabase as any)
       .from("activities")
       .update(patch)
-      .eq("id", data.id);
-    if (error) throw new Error(error.message);
-    return { id: data.id, needsClassification: nameChanged };
+      .eq("id", data.id)
+      .eq("user_id", context.userId);
+    if (error) throw new Error(formatPgActivityError(error));
+    return {
+      id: data.id,
+      needsClassification: nameChanged,
+      dayTotalMinutes: check.newTotal,
+      remainingMinutes: check.remainingMinutes,
+    };
   });
 
 /** Delete an activity. */
@@ -403,7 +518,31 @@ export const deleteActivity = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
-    const { error } = await context.supabase.from("activities").delete().eq("id", data.id);
+    const { data: existing } = await context.supabase
+      .from("activities")
+      .select("id,activity_date,duration_minutes")
+      .eq("id", data.id)
+      .eq("user_id", context.userId)
+      .maybeSingle();
+
+    if (existing && existing.duration_minutes > 0) {
+      const dayTotal = await fetchDayTotalMinutes(
+        context.supabase,
+        context.userId,
+        existing.activity_date,
+      );
+      if (dayTotal - existing.duration_minutes < 0) {
+        throw new Error(
+          "Remove or reduce negative adjustments on this date first so tracked time stays at or above 0 minutes.",
+        );
+      }
+    }
+
+    const { error } = await context.supabase
+      .from("activities")
+      .delete()
+      .eq("id", data.id)
+      .eq("user_id", context.userId);
     if (error) throw new Error(error.message);
     return { ok: true };
   });
@@ -445,15 +584,111 @@ export const getDashboardData = createServerFn({ method: "GET" })
     return { rows, metrics, persona, streak };
   });
 
-/** Recent activities feed — no internal fields exposed in UI, but include them for edit prefill. */
+const RecentActivitiesSchema = z
+  .object({
+    page: z.number().int().min(1).default(1),
+    pageSize: z.number().int().min(1).max(100).default(DEFAULT_ACTIVITY_PAGE_SIZE),
+    search: z.string().trim().max(120).optional().default(""),
+    category: z
+      .enum(["all", ...CATEGORIES])
+      .optional()
+      .default("all"),
+    sortBy: z
+      .enum(["newest", "oldest", "duration_desc", "duration_asc"])
+      .optional()
+      .default("newest"),
+  })
+  .optional()
+  .default({});
+
+function applyRecentFilters(
+  query: any,
+  userId: string,
+  search: string,
+  category: string,
+  sortBy: "newest" | "oldest" | "duration_desc" | "duration_asc",
+) {
+  let q = query.eq("user_id", userId);
+  if (category && category !== "all") {
+    q = q.eq("category", category);
+  }
+  if (search) {
+    const escaped = search.replace(/[%_\\]/g, "\\$&").replace(/,/g, "");
+    if (escaped) {
+      q = q.or(`name.ilike.%${escaped}%,sub_activity.ilike.%${escaped}%`);
+    }
+  }
+  if (sortBy === "oldest") {
+    q = q.order("activity_date", { ascending: true }).order("created_at", { ascending: true });
+  } else if (sortBy === "duration_desc") {
+    q = q
+      .order("duration_minutes", { ascending: false })
+      .order("activity_date", { ascending: false })
+      .order("created_at", { ascending: false });
+  } else if (sortBy === "duration_asc") {
+    q = q
+      .order("duration_minutes", { ascending: true })
+      .order("activity_date", { ascending: false })
+      .order("created_at", { ascending: false });
+  } else {
+    q = q.order("activity_date", { ascending: false }).order("created_at", { ascending: false });
+  }
+  return q;
+}
+
+/** Paginated recent activities feed with backend sorting and filtering. */
 export const listRecentActivities = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { data, error } = await (context.supabase as any)
+  .inputValidator((d: unknown) => RecentActivitiesSchema.parse(d))
+  .handler(async ({ data, context }) => {
+    const initialFrom = (data.page - 1) * data.pageSize;
+    const initialTo = initialFrom + data.pageSize - 1;
+
+    const baseQuery = (context.supabase as any)
       .from("activities")
-      .select("id,name,sub_activity,category,score,duration_minutes,activity_date,created_at")
-      .order("created_at", { ascending: false })
-      .limit(50);
+      .select("id,name,sub_activity,category,score,duration_minutes,activity_date,created_at", {
+        count: "exact",
+      });
+    const {
+      data: rows,
+      error,
+      count,
+    } = await applyRecentFilters(
+      baseQuery,
+      context.userId,
+      data.search,
+      data.category,
+      data.sortBy,
+    ).range(initialFrom, initialTo);
     if (error) throw new Error(error.message);
-    return { items: data ?? [] };
+
+    const totalCount = count ?? 0;
+    const meta = computePaginationMeta(totalCount, data.page, data.pageSize);
+    let items = rows ?? [];
+
+    // If requested page exceeded totalPages (e.g. after deleting last row on last page), fetch clamped page
+    if (meta.page !== data.page && totalCount > 0) {
+      const fallbackQuery = (context.supabase as any)
+        .from("activities")
+        .select("id,name,sub_activity,category,score,duration_minutes,activity_date,created_at");
+      const { data: clampedRows, error: clampErr } = await applyRecentFilters(
+        fallbackQuery,
+        context.userId,
+        data.search,
+        data.category,
+        data.sortBy,
+      ).range(meta.fromIndex, meta.toIndex);
+      if (clampErr) throw new Error(clampErr.message);
+      items = clampedRows ?? [];
+    }
+
+    return {
+      items,
+      page: meta.page,
+      pageSize: meta.pageSize,
+      totalCount: meta.totalCount,
+      totalPages: meta.totalPages,
+      rangeStart: meta.rangeStart,
+      rangeEnd: meta.rangeEnd,
+    };
   });
